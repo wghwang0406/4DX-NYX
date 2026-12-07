@@ -4,8 +4,8 @@ import type { AgentApi, AgentUiEvent } from '../shared/agent-ipc'
 import type { AuthApi, AuthEvent } from '../shared/auth-ipc'
 import type { LayoutApi } from '../shared/layout-ipc'
 import type { VideoApi, VideoProgress } from '../shared/video-ipc'
-import type { PublishApi, PublishProgress } from '../shared/publish-ipc'
 import type { AppApi, UpdateInfo } from '../shared/app-ipc'
+import type { CreditsApi, CreditsView, NotifyApi, NotifyItem } from '../shared/notify-ipc'
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
@@ -91,19 +91,6 @@ const video: VideoApi = {
   import: (o) => invoke('video:import', o),
 }
 
-const publish: PublishApi = {
-  settings: () => invoke('publish:settings'),
-  saveSettings: (url, token) => invoke('publish:saveSettings', url, token),
-  test: () => invoke('publish:test'),
-  publish: (seq, o) => invoke('publish:publish', seq, o),
-  history: (seq, refresh) => invoke('publish:history', seq, refresh),
-  revoke: (id) => invoke('publish:revoke', id),
-  feedback: (f) => invoke('feedback:list', f),
-  pull: () => invoke('feedback:pull'),
-  updateFeedback: (id, state, note) => invoke('feedback:update', id, state, note),
-  applyWithAi: (seq, ids) => invoke('feedback:applyWithAi', seq, ids),
-}
-
 const appApi: AppApi = {
   version: () => invoke('app:version'),
   settings: () => invoke('app:settings'),
@@ -111,6 +98,22 @@ const appApi: AppApi = {
   checkUpdate: () => invoke('app:checkUpdate'),
   openDownload: (url) => invoke('app:openDownload', url),
   exportDiagnostics: () => invoke('app:exportDiagnostics'),
+}
+
+const notify: NotifyApi = {
+  list: () => invoke('notify:list'),
+  markRead: (ids) => invoke('notify:markRead', ids),
+  clear: () => invoke('notify:clear'),
+}
+
+const credits: CreditsApi = {
+  get: (force) => invoke('credits:get', force),
+}
+
+const on = <T,>(channel: string) => (fn: (v: T) => void) => {
+  const handler = (_e: unknown, v: T) => fn(v)
+  ipcRenderer.on(channel, handler)
+  return () => ipcRenderer.removeListener(channel, handler)
 }
 
 const auth: AuthApi = {
@@ -130,8 +133,12 @@ contextBridge.exposeInMainWorld('conti', {
   auth,
   layout,
   video,
-  publish,
   app: appApi,
+  notify,
+  credits,
+  onNotify: on<NotifyItem>('notify:new'),
+  onNotifyOpen: on<NotifyItem>('notify:open'),
+  onCredits: on<CreditsView>('credits:changed'),
   onMenu(fn: (action: 'new-project' | 'settings') => void) {
     const a = () => fn('new-project')
     const b = () => fn('settings')
@@ -146,16 +153,6 @@ contextBridge.exposeInMainWorld('conti', {
     const handler = (_e: unknown, u: UpdateInfo) => fn(u)
     ipcRenderer.on('app:update', handler)
     return () => ipcRenderer.removeListener('app:update', handler)
-  },
-  onPublishProgress(fn: (p: PublishProgress) => void) {
-    const handler = (_e: unknown, p: PublishProgress) => fn(p)
-    ipcRenderer.on('publish:progress', handler)
-    return () => ipcRenderer.removeListener('publish:progress', handler)
-  },
-  onFeedbackChange(fn: (e: { added: number; open?: number }) => void) {
-    const handler = (_e: unknown, p: { added: number; open?: number }) => fn(p)
-    ipcRenderer.on('feedback:changed', handler)
-    return () => ipcRenderer.removeListener('feedback:changed', handler)
   },
   onVideoProgress(fn: (p: VideoProgress) => void) {
     const handler = (_e: unknown, p: VideoProgress) => fn(p)

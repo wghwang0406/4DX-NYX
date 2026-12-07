@@ -23,18 +23,6 @@ function fmtTc(ms: number): string {
   return `${String(m).padStart(2, '0')}:${(t - m * 60).toFixed(1).padStart(4, '0')}`
 }
 
-/** 게시 번들 재료 (manifest 의 project·label·status 는 PublishService 가 채운다) */
-export interface BundleDraft {
-  dir: string
-  files: Array<{ path: string; abs: string; size: number; sha256: string; type: string }>
-  pages: Array<{ n: number; file: string; w: number; h: number; panels: PageRects }>
-  panels: Array<{ shotNo: string; panelIndex: number; label: string; file?: string; size?: string; angle?: string; cameraMove?: string; duration?: string; tc?: string; action?: string; dialogue?: Array<{ speaker?: string; text: string }> }>
-  pdf: string
-  video?: { file: string; fps: number; duration: number }
-  edl?: Array<{ shotNo: string; inMs: number; outMs: number }>
-  heading: string
-  ep: string
-}
 const PX_PER_MM = 96 / 25.4
 
 export function fileUrl(rel: string): string {
@@ -324,102 +312,6 @@ export class LayoutService {
       }
       return { files, rects }
     })
-  }
-
-  /**
-   * 게시 번들 — 임시 폴더에 pages/*.png(2x) + conti.pdf + panels/*.jpg + (영상이면) video/proxy.mp4 + manifest 재료.
-   * 파일은 내용이 같으면 해시가 같아 서버가 다시 받지 않는다.
-   */
-  async exportBundle(seq: string, o: { label: string; status: string; templateId?: string }): Promise<BundleDraft> {
-    const store = this.requireStore()
-    const s = store.getSequence(seq)
-    if (!s) throw new Error(`시퀀스 없음: ${seq}`)
-    const t = await this.resolveTemplate(o.templateId)
-    const r = await this.build(seq, t, { status: o.status, versionLabel: o.label })
-    const dir = await mkdtemp(join(tmpdir(), 'nyx-bundle-'))
-    const files: BundleDraft['files'] = []
-    const add = async (path: string, abs: string, type: string) => {
-      const buf = await readFile(abs)
-      files.push({ path, abs, size: buf.length, sha256: sha256(buf), type })
-    }
-    await mkdir(join(dir, 'pages'), { recursive: true })
-    const cap = await this.capturePages(r.html, r.pageMm, r.pages, async (i, png) => {
-      const name = `pages/p${String(i + 1).padStart(2, '0')}.png`
-      await writeFile(join(dir, name), png)
-      return name
-    })
-    const pxW = Math.round(r.pageMm[0] * PX_PER_MM * 2)
-    const pxH = Math.round(r.pageMm[1] * PX_PER_MM * 2)
-    for (const f of cap.files) await add(f, join(dir, f), 'image/png')
-    const pdfBuf = await this.withPage(r.html, r.pageMm, (win) => win.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true, margins: { top: 0, bottom: 0, left: 0, right: 0 }, pageSize: { width: r.pageMm[0] / 25.4, height: r.pageMm[1] / 25.4 } }))
-    await writeFile(join(dir, 'conti.pdf'), pdfBuf)
-    await add('conti.pdf', join(dir, 'conti.pdf'), 'application/pdf')
-    // 패널 이미지 (현재 버전, 긴 변 1280 JPEG)
-    await mkdir(join(dir, 'panels'), { recursive: true })
-    const assets = (await store.listAssets(s.ep)).assets
-    const nameOf = (tag: string) => assets.find((a) => a.tag === tag)?.nameKo || tag.replace(/^@(loc_|prop_)?/, '')
-    const panels: BundleDraft['panels'] = []
-    for (const shot of s.shots.filter((x) => !x.deleted)) {
-      const subs = shot.panels.length ? shot.panels : [undefined]
-      for (const [i, p] of subs.entries()) {
-        const all = p?.versions.conti ?? []
-        const v = (i === 0 && shot.stages.conti.currentVersionId && shot.panels.flatMap((x) => x.versions.conti).find((x) => x.id === shot.stages.conti.currentVersionId)) || [...all].sort((a, b) => b.n - a.n)[0]
-        const label = subs.length > 1 ? `${shot.no}-${i + 1}` : shot.no
-        let file: string | undefined
-        if (v && existsSync(absPath(store.root, v.file))) {
-          const img = nativeImage.createFromPath(absPath(store.root, v.file))
-          if (!img.isEmpty()) {
-            const { width, height } = img.getSize()
-            const scaled = Math.max(width, height) > 1280 ? img.resize(width >= height ? { width: 1280, quality: 'good' } : { height: 1280, quality: 'good' }) : img
-            file = `panels/${label}.jpg`
-            await writeFile(join(dir, file), scaled.toJPEG(85))
-            await add(file, join(dir, file), 'image/jpeg')
-          }
-        }
-        const dur = shot.tc ? (shot.tc.outMs - shot.tc.inMs) / 1000 : (shot.durationSec ?? undefined)
-        panels.push({
-          shotNo: shot.no,
-          panelIndex: i,
-          label,
-          file,
-          size: shot.sizeCode,
-          angle: shot.angle,
-          cameraMove: shot.cameraMove,
-          duration: dur ? `${Math.round(dur * 10) / 10}s` : undefined,
-          tc: shot.tc ? `${fmtTc(shot.tc.inMs)} – ${fmtTc(shot.tc.outMs)}` : undefined,
-          action: (i === 0 ? shot.actionKo : p?.captionKo || shot.actionKo) || [shot.characters.map(nameOf).join(', ')].filter(Boolean).join(''),
-          dialogue: i === 0 ? shot.dialogue.map((d) => ({ speaker: d.speaker, text: d.text })) : undefined,
-        })
-      }
-    }
-    // 영상 입력이면 재생용 프록시 + EDL
-    let video: BundleDraft['video']
-    let edl: BundleDraft['edl']
-    if (s.source.kind === 'video' && s.source.proxy && existsSync(absPath(store.root, s.source.proxy))) {
-      await add('video/proxy.mp4', absPath(store.root, s.source.proxy), 'video/mp4')
-      const live = s.shots.filter((x) => !x.deleted && x.tc)
-      edl = live.map((x) => ({ shotNo: x.no, inMs: x.tc!.inMs, outMs: x.tc!.outMs }))
-      // 실제 fps (원본 등록부) — 타임코드 코멘트를 프레임으로 바꿀 때 쓴다
-      let fps = 24
-      try {
-        const reg = JSON.parse(await readFile(absPath(store.root, `${PROJECT_DIRS.state}/sources.json`), 'utf8')) as Array<{ id: string; files: Array<{ probe?: { fps?: number } }> }>
-        fps = Math.round((reg.find((x) => x.id === s.source.sourceId)?.files[0]?.probe?.fps ?? 24) * 1000) / 1000 || 24
-      } catch {
-        /* 등록부 없음 → 24 */
-      }
-      video = { file: 'video/proxy.mp4', fps, duration: (live[live.length - 1]?.tc?.outMs ?? 0) / 1000 }
-    }
-    return {
-      dir,
-      files,
-      pages: cap.files.map((f, i) => ({ n: i + 1, file: f, w: pxW, h: pxH, panels: cap.rects[i] })),
-      panels,
-      pdf: 'conti.pdf',
-      video,
-      edl,
-      heading: s.headingKo || s.seq,
-      ep: s.ep,
-    }
   }
 
   private async exportAnimatic(seq: string, t0: number): Promise<ExportResult> {

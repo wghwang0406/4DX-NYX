@@ -8,7 +8,7 @@ const STATUS_LABEL: Record<string, string> = { none: '아직 없음', queued: '�
  * 최종 VIDEO — 샷별 최종 이미지(없으면 콘티)를 영상으로 넘기는 마지막 단계. 지금은 화면 골격만:
  * 샷마다 시작 그림 · 키프레임 수 · 영상 상태 · 빈 영상 칸. 생성(Kling 3.0 기본 / Seedance, 승인 카드 경유)은 다음에 붙는다.
  */
-export default function VideoView({ sequence, selectedShot, onSelect }: { sequence: Sequence; selectedShot: string | null; onSelect: (shotId: string) => void }) {
+export default function VideoView({ sequence, selectedShot, onSelect }: { sequence: Sequence; selectedShot: string | null; onSelect: (shotNo: string) => void }) {
   const shots = sequence.shots.filter((s) => !s.deleted)
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 pt-0" data-testid="video-view">
@@ -32,8 +32,8 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
             <button
               key={s.id}
               data-video-shot={s.no}
-              onClick={() => onSelect(s.id)}
-              className={`flex w-full items-center gap-3 border-b border-line px-3 py-2 text-left text-[12px] ${selectedShot === s.id ? 'bg-accent-soft' : 'hover:bg-panel-2'}`}
+              onClick={() => onSelect(s.no)}
+              className={`flex w-full items-center gap-3 border-b border-line px-3 py-2 text-left text-[12px] ${selectedShot === s.no ? 'bg-accent-soft' : 'hover:bg-panel-2'}`}
             >
               <span className="w-12 font-mono">{s.no}</span>
               <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded border border-line bg-black">

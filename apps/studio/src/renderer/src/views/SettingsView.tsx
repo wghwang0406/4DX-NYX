@@ -1,6 +1,6 @@
 import { useProject } from '../state/project'
 import { useEffect, useState } from 'react'
-import { CheckCircle2, XCircle, LogIn, LogOut, RefreshCw, ExternalLink, Loader2, AlertTriangle, Stethoscope, Server } from 'lucide-react'
+import { CheckCircle2, XCircle, LogIn, LogOut, RefreshCw, ExternalLink, Loader2, AlertTriangle, Stethoscope } from 'lucide-react'
 import type { AccountStatus, AuthEvent, AuthTool, LoginOptions } from '../../../shared/auth-ipc'
 import DiagnosticsView from './DiagnosticsView'
 import CodexLogin from '../components/CodexLogin'
@@ -26,7 +26,7 @@ export default function SettingsView() {
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
-  const [tab, setTab] = useState<'accounts' | 'server' | 'tools'>(() => (new URLSearchParams(window.location.search).get('settings') as 'server' | null) ?? 'accounts')
+  const [tab, setTab] = useState<'accounts' | 'tools'>(() => (new URLSearchParams(window.location.search).get('settings') === 'tools' ? 'tools' : 'accounts'))
 
   async function load() {
     setBusy(true)
@@ -87,17 +87,12 @@ export default function SettingsView() {
         <button onClick={() => setTab('accounts')} className={`rounded px-3 py-1 ${tab === 'accounts' ? 'bg-accent-soft text-ink' : 'text-muted hover:text-ink'}`}>
           계정
         </button>
-        <button onClick={() => setTab('server')} className={`flex items-center gap-1 rounded px-3 py-1 ${tab === 'server' ? 'bg-accent-soft text-ink' : 'text-muted hover:text-ink'}`}>
-          <Server size={12} /> 게시 서버
-        </button>
         <button onClick={() => setTab('tools')} className={`flex items-center gap-1 rounded px-3 py-1 ${tab === 'tools' ? 'bg-accent-soft text-ink' : 'text-muted hover:text-ink'}`}>
           <Stethoscope size={12} /> 도구 진단
         </button>
       </div>
       {tab === 'tools' ? (
         <DiagnosticsView />
-      ) : tab === 'server' ? (
-        <ServerSettings />
       ) : (
         <>
           <section className="flex items-center justify-between rounded-lg border border-line bg-panel p-4">
@@ -234,66 +229,6 @@ export default function SettingsView() {
 const clean = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')
 
 /** 사내 뷰어 서버 — 주소 + 팀 게시 토큰 (토큰은 키체인으로 암호화해 이 맥에만) */
-export function ServerSettings() {
-  const [url, setUrl] = useState('')
-  const [token, setToken] = useState('')
-  const [hasToken, setHasToken] = useState(false)
-  const [encrypted, setEncrypted] = useState(true)
-  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    void window.conti.publish.settings().then((s) => {
-      setUrl(s.url)
-      setHasToken(s.hasToken)
-      setEncrypted(s.encrypted)
-    })
-  }, [])
-  async function save() {
-    setBusy(true)
-    setResult(null)
-    try {
-      await window.conti.publish.saveSettings(url, token || undefined)
-      setToken('')
-      setHasToken(hasToken || !!token)
-      setResult(await window.conti.publish.test())
-    } catch (e) {
-      setResult({ ok: false, message: clean(e) })
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <section className="rounded-lg border border-line bg-panel p-4 text-[12.5px]">
-      <div className="text-[14px] font-semibold">게시 서버</div>
-      <div className="mt-0.5 text-[12px] text-muted">사내 뷰어 서버에 시트·PDF·영상을 올리고 링크로 공유합니다. 서버 PC 에서 nyx-viewer 폴더의 start.command(윈도우는 start.bat)를 켜면 터미널에 주소와 토큰이 나옵니다 — 그 두 값을 여기에 넣으세요.</div>
-      <div className="mt-3 grid max-w-xl grid-cols-[90px_1fr] items-center gap-2">
-        <span className="text-muted">서버 주소</span>
-        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://nyx.사내:8787" className="rounded border border-line bg-bg px-2 py-1 font-mono text-[12px] outline-none focus:border-accent" />
-        <span className="text-muted">게시 토큰</span>
-        <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder={hasToken ? '저장됨 — 바꿀 때만 입력' : '서버의 NYX_PUBLISH_TOKEN'} className="rounded border border-line bg-bg px-2 py-1 font-mono text-[12px] outline-none focus:border-accent" />
-      </div>
-      <div className="mt-3 flex items-center gap-2">
-        <button disabled={busy || !url} onClick={() => void save()} className="flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-50">
-          {busy ? <Loader2 size={13} className="animate-spin" /> : null} 저장하고 연결 확인
-        </button>
-        <button
-          disabled={!url}
-          onClick={() => void window.conti.auth.openUrl(url.replace(/\/+$/, '') + '/')}
-          title="서버 현황 화면을 브라우저로 — 게시 토큰을 넣으면 게시된 판 목록이 보입니다"
-          className="flex items-center gap-1 rounded-md border border-line px-3 py-1.5 text-[12px] hover:bg-panel-2 disabled:opacity-50"
-        >
-          <ExternalLink size={12} /> 현황 열기
-        </button>
-        {!encrypted && <span className="text-[11px] text-warn">이 기기에선 키체인 암호화를 쓸 수 없어 토큰이 평문으로 저장됩니다</span>}
-      </div>
-      {result && (
-        <div className={`mt-3 flex items-center gap-1.5 text-[12px] ${result.ok ? 'text-emerald-400' : 'text-red-300'}`}>
-          {result.ok ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />} {result.message}
-        </div>
-      )}
-    </section>
-  )
-}
 
 /** 이 프로젝트의 이미지 생성 엔진 기본값 — 승인 카드에서 요청마다 바꿀 수 있다 */
 function EngineSettings({ codexReady, onLogin }: { codexReady: boolean; onLogin: () => void }) {

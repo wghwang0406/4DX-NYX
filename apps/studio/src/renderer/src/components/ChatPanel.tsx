@@ -335,6 +335,27 @@ function SpendCard({
         {req.shots?.length ? `대상: ${req.shots.slice(0, 6).join(', ')}${req.shots.length > 6 ? ` 외 ${req.shots.length - 6}` : ''}` : req.seq ? `${req.seq} 전체` : '에셋 시트·뷰'}
       </p>
       {req.error && <p className="mt-1 text-[11.5px] text-red-300">{req.error}</p>}
+      {waiting && req.estimate && (
+        <p data-testid="spend-estimate" className="mt-1 text-[11.5px]">
+          {req.estimate.state === 'running' ? (
+            <span className="text-muted">예상 크레딧 확인 중…</span>
+          ) : req.estimate.state === 'failed' ? (
+            <span className="text-muted" title={req.estimate.error}>
+              예상 크레딧을 확인하지 못했습니다
+            </span>
+          ) : (
+            <span
+              className={req.estimate.balance != null && (req.estimate.credits ?? 0) > req.estimate.balance ? 'text-red-300' : 'text-ink/80'}
+              title={(req.estimate.items ?? []).map((x) => `${x.model} ${x.count}장 × ${x.each}`).join('\n')}
+            >
+              예상 <b>{req.estimate.credits}</b> 크레딧
+              {req.estimate.balance != null && ` · 잔액 ${req.estimate.balance}`}
+              {req.estimate.balance != null && (req.estimate.credits ?? 0) > req.estimate.balance && ' — 잔액이 모자랍니다'}
+              {req.estimate.note && <span className="text-muted"> · {req.estimate.note}</span>}
+            </span>
+          )}
+        </p>
+      )}
       {waiting && (
         <div className="mt-2 flex items-center gap-1 text-[11.5px]" data-testid="engine-switch">
           <span className="mr-1 text-muted">엔진</span>

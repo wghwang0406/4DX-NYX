@@ -18,12 +18,12 @@ import SourceView from './views/SourceView'
 import SettingsView from './views/SettingsView'
 import AssetsView from './views/AssetsView'
 import SheetViewer from './components/SheetViewer'
-import PublishView from './views/PublishView'
 import VideoView from './views/VideoView'
+import NotifyBell from './components/NotifyBell'
 import Onboarding from './views/Onboarding'
 import type { UpdateInfo } from '../../shared/app-ipc'
 import { ProjectProvider, useProject } from './state/project'
-import { demoScenes, type Scene } from './data/sampleScene'
+import { demoScenes, navItems, type NavItem, type Scene } from './data/sampleScene'
 import { sequenceToScene } from './data/adapters'
 
 export default function App() {
@@ -297,14 +297,6 @@ function Shell() {
       </div>
     ) : nav === 'Video' && sequence ? (
       <VideoView sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
-    ) : nav === 'Publish' && sequence ? (
-      <PublishView
-        onGoShot={(no) => {
-          setNav('Conti')
-          setTimeout(() => selectShot(no), 0)
-        }}
-        onOpenSettings={() => setShowDiag(true)}
-      />
     ) : (
       <ComingSoon nav={nav} />
     )
@@ -335,7 +327,23 @@ function Shell() {
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <Header scene={scene} scenes={scenes} onSwitch={setSeq} projectTitle={project?.title ?? '데모'} />
+        <Header
+          scene={scene}
+          scenes={scenes}
+          onSwitch={setSeq}
+          projectTitle={project?.title ?? '데모'}
+          right={
+            <NotifyBell
+              root={root}
+              onGo={(t) => {
+                setShowDiag(false)
+                if (t.seq && sequences.some((s) => s.seq === t.seq)) setSeq(t.seq)
+                if ((navItems as readonly string[]).includes(t.nav)) setNav(t.nav as NavItem)
+                if (t.shotNo) setTimeout(() => selectShot(t.shotNo!), 50)
+              }}
+            />
+          }
+        />
         {!demo && <MdPendingBar />}
         {showDiag ? <SettingsView /> : nav === 'Sources' ? <SourceView /> : nav === 'Assets' && !demo ? <AssetsView /> : !scene ? <EmptyState /> : workArea}
         {sheetOpen && sequence && nav === 'Conti' && !showDiag && <SheetViewer seq={sequence.seq} selectedShot={selectedShot} onSelect={selectShot} onClose={() => setSheetOpen(false)} />}

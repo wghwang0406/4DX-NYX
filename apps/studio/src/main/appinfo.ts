@@ -15,7 +15,6 @@ export class AppInfo {
   constructor(
     private getWindow: () => BrowserWindow | null,
     private getStore: () => ProjectStore | null,
-    private publishConn: () => Promise<{ url: string; token: string } | null>,
   ) {}
 
   private path() {
@@ -36,8 +35,10 @@ export class AppInfo {
 
   // ── 새 버전 ────────────────────────────────────────────────────────────
   async checkUpdate(): Promise<UpdateInfo | null> {
-    const conn = await this.publishConn()
-    if (!conn?.url) return null
+    // 새 버전을 알려 줄 서버 주소 (settings.json 의 updateUrl). 없으면 확인하지 않는다
+    const base = (await this.settings()).updateUrl?.replace(/\/+$/, '')
+    if (!base) return null
+    const conn = { url: base }
     try {
       const platform = `${process.platform}-${process.arch}`
       const res = await fetch(`${conn.url}/api/app/latest?platform=${platform}`, { signal: AbortSignal.timeout(8000) })
@@ -84,7 +85,7 @@ export class AppInfo {
           jobs = jobs.filter((j) => (j as { status: string }).status !== 'done').slice(-50)
         }
       }
-      const conn = await this.publishConn()
+      const updateUrl = (await this.settings()).updateUrl
       const info = {
         app: app.getVersion(),
         electron: process.versions.electron,
@@ -94,7 +95,7 @@ export class AppInfo {
         memGB: Math.round(totalmem() / 1e9),
         packaged: app.isPackaged,
         userData: app.getPath('userData'),
-        publishServer: conn?.url ? new URL(conn.url).host : null,
+        updateServer: updateUrl ? new URL(updateUrl).host : null,
         tools,
         project,
         jobsNotDone: jobs,

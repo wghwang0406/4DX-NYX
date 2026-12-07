@@ -12,8 +12,8 @@ import { KO_PAIRS, assetJobCount, koState, withKoSync, type KoPairEn } from '@co
 import { EN_TO_KO_SCHEMA, KO_TO_EN_SCHEMA, MERGE_KO_EN_SCHEMA, enToKoPrompt, koToEnPrompt, mergeKoEnPrompt, promptInput, type EnToKoItem, type KoToEnItem, type MergeItem, JobService, ModelTable, RealCodexImage, RealHiggsfieldCli, analyzeConti, driftCheck, engineFor, expandNeighbors, planRequest, type JobEvent, type JobRecord, type RunAi } from '@conti/genengine'
 import type { KoChange } from '../shared/ipc'
 import type { AgentAvailability, AgentUiEvent, ChatMessage, JobView, SpendPreview, SpendRequestView, ThreadInfo } from '../shared/agent-ipc'
-import type { FeedbackItem } from '../shared/publish-ipc'
 import { log } from './log'
+import type { Notifier, CreditsService } from './notify'
 
 interface LiveThread {
   info: ThreadInfo
@@ -21,6 +21,12 @@ interface LiveThread {
   currentAssistantId: string | null
 }
 
+const SPEND_LABEL: Record<string, string> = { conti_generate: '룩(콘티)', assets_generate: '에셋 시트', image_generate: '최종 이미지', image_edit: '이미지 수정', panel_restyle: '다시 그리기' }
+const spendTarget = (v: SpendRequestView, shotNo?: string) => ({
+  nav: v.kind === 'assets_generate' ? 'Assets' : v.kind === 'image_generate' ? 'Images' : 'Conti',
+  seq: v.seq,
+  shotNo: shotNo ?? v.shots?.[0],
+})
 const targetLabel = (j: JobRecord) => (j.target.type === 'shot' ? `${j.target.seq} ${j.target.shotNo}` : j.target.type === 'background' ? `${j.target.seq} 배경` : `${j.target.tag} ${j.target.view}`)
 
 export function jobView(j: JobRecord): JobView {
@@ -54,12 +60,12 @@ export class AgentHost {
     private getWindow: () => BrowserWindow | null,
     /** 테스트·검증용으로 CLI 를 바꿔 끼운다 (기본 실제 higgsfield) */
     private makeCli: () => ConstructorParameters<typeof JobService>[0]['cli'] = () => new RealHiggsfieldCli({ bin: process.env.CONTI_HIGGSFIELD_BIN || undefined }),
-    /** 뷰어 피드백 (게시 서버) — MCP feedback_list / feedback_update */
-    private feedback?: {
-      list(f: { seq?: string; state?: 'open' | 'applied' | 'declined' | 'all' }): Promise<FeedbackItem[]>
-      update(id: string, state: 'open' | 'applied' | 'declined', o: { note?: string; versionId?: string }): Promise<FeedbackItem>
-    },
+    /** 앱 전체 서비스 — 알림 센터 · 계정 크레딧 (프로젝트가 바뀌어도 하나) */
+    private services: { notify?: Notifier; credits?: CreditsService } = {},
   ) {}
+
+  /** 작업 버튼으로 연 스레드 — 끝나면 알림 */
+  private tasks = new Map<string, { task: 'setup' | 'breakdown'; seq?: string }>()
 
   /** 번들 위치: 개발 중엔 저장소의 agent-bundle, 패키징 후엔 resources/agent-bundle */
   bundleDir(): string {
@@ -294,9 +300,8 @@ export class AgentHost {
           this.emit({ t: 'spend', request: view })
           // 콘티 → 최종 이미지: 승인 전에 콘티를 분석한다 (캐시 적중이면 바로 끝)
           if (view.kind === 'image_generate' && view.status === 'awaiting_approval') void this.runAnalysis(view)
+          if (view.status === 'awaiting_approval') void this.runEstimate(view)
         },
-        feedbackList: this.feedback ? (f) => this.feedback!.list(f) : undefined,
-        feedbackUpdate: this.feedback ? (id, state, o) => this.feedback!.update(id, state, o) : undefined,
         jobsForRequest: (requestId): McpJobView[] =>
           (this.jobsvc?.list(requestId) ?? []).map((j) => ({ id: j.id, status: j.status, target: targetLabel(j), model: j.model, outFile: j.outFile, error: j.error, lint: j.lint.length ? j.lint : undefined })),
       },
@@ -477,11 +482,13 @@ export class AgentHost {
         live.info.lastActiveAt = Date.now()
         await this.saveThreads()
         this.emit({ t: 'turn_end', threadId })
+        this.taskDone(threadId)
         break
       case 'error':
         // 채팅이 조용히 끊기는 경우를 나중에 알 수 있게 로그에도 남긴다 (진단 내보내기에 포함)
         log('warn', `agent ${live.info.agent} thread ${threadId} error [${e.kind}]: ${e.message}`)
         this.emit({ t: 'error', threadId, kind: e.kind, message: e.message })
+        this.taskDone(threadId, e.message)
         break
       case 'exit':
         log('info', `agent ${live.info.agent} thread ${threadId} exited (code ${e.code ?? 'null'})`)
@@ -515,16 +522,6 @@ export class AgentHost {
     this.threads.delete(threadId)
   }
 
-  /** 뷰어 피드백 반영 작업 — feedback-apply 스킬. 코멘트 본문은 프롬프트에 넣지 않고 도구로 읽게 한다(외부 입력 격리). */
-  async feedbackTask(seq: string, commentIds?: string[]): Promise<{ threadId: string }> {
-    const kind = (await pickAvailable('claude')) ?? (await pickAvailable('codex'))
-    if (!kind) throw new Error('로그인된 AI CLI 가 없습니다 (claude 또는 codex)')
-    const info = await this.open({ agent: kind, seq, mode: 'chat' })
-    const only = commentIds?.length ? ` 이번엔 이 코멘트만: ${commentIds.join(', ')}.` : ''
-    await this.send(info.id, `conti:feedback-apply 스킬로 ${seq} 의 열린 뷰어 코멘트를 반영해줘.${only} feedback_list 로 읽고, 변경안 표를 먼저 보여준 뒤 내 확인을 받아. 유료 작업은 승인 카드로.`, { seq })
-    return { threadId: info.id }
-  }
-
   // ── 작업 버튼 (headless 1회) ────────────────────────────────────────────
   async runTask(task: 'setup' | 'breakdown', seq?: string): Promise<{ threadId: string }> {
     const kind = (await pickAvailable('claude')) ?? (await pickAvailable('codex'))
@@ -534,8 +531,56 @@ export class AgentHost {
       task === 'setup'
         ? `conti:conti-setup 스킬을 따라 ${seq ? `${seq} 씬` : '전체'}의 세계관과 등장체·배경·소품을 추출해 assets_upsert 로 저장하고, 표로 정리해 보고해줘.`
         : `conti:conti-breakdown 스킬을 따라 ${seq} 씬을 샷으로 분해해 shots_propose_breakdown 으로 제출하고 결과를 보고해줘.`
+    this.tasks.set(info.id, { task, seq })
     await this.send(info.id, prompt, { seq })
     return { threadId: info.id }
+  }
+
+  /** 작업 버튼 스레드가 끝나면(또는 실패하면) 알림 한 번 */
+  private taskDone(threadId: string, error?: string) {
+    const t = this.tasks.get(threadId)
+    if (!t) return
+    this.tasks.delete(threadId)
+    const what = t.task === 'setup' ? `에셋 추출${t.seq ? ` (${t.seq})` : ''}` : `샷 분해${t.seq ? ` (${t.seq})` : ''}`
+    void this.services.notify?.push(
+      error
+        ? { level: 'fail', title: `${what} 실패`, lines: [error], target: { nav: t.task === 'setup' ? 'Assets' : 'Shots', seq: t.seq }, root: this.store.root }
+        : { level: 'ok', title: `${what} 끝`, lines: [t.task === 'setup' ? '확인할 것이 있으면 에셋 화면의 "확인 필요"에 있습니다' : '샷 표에서 초안을 확인하세요'], target: { nav: t.task === 'setup' ? 'Assets' : 'Shots', seq: t.seq }, root: this.store.root },
+    )
+  }
+
+  /** 승인 카드의 예상 크레딧 — 모델·설정이 같은 작업은 한 번만 물어 장수만큼 곱한다 (generate cost 는 무료). GPT(Codex) 엔진은 Higgsfield 크레딧을 쓰지 않는다 */
+  private async runEstimate(view: SpendRequestView) {
+    const credits = this.services.credits
+    if (!credits || !this.mcp || !this.models) return
+    const req = this.mcp.getSpendRequest(view.requestId)
+    if (!req) return
+    view.estimate = { state: 'running' }
+    this.emit({ t: 'spend', request: view })
+    try {
+      const plan = await planRequest({ store: this.store, models: this.models }, req.kind, req.args as Record<string, unknown>, 'approved', {})
+      const groups = new Map<string, { model: string; params: Record<string, string>; prompt: string; count: number }>()
+      let codex = 0
+      for (const p of plan.plans) {
+        if (p.engine === 'codex') {
+          codex++
+          continue
+        }
+        const key = `${p.model}|${JSON.stringify(p.params)}`
+        const g = groups.get(key) ?? { model: p.model, params: p.params, prompt: p.prompt, count: 0 }
+        g.count++
+        groups.set(key, g)
+      }
+      const cli = credits.cli()
+      const items: Array<{ model: string; count: number; each: number }> = []
+      for (const g of groups.values()) items.push({ model: g.model, count: g.count, each: (await cli.cost(g.model, g.params, g.prompt)).credits })
+      const total = Math.round(items.reduce((n, x) => n + x.each * x.count, 0) * 100) / 100
+      const bal = (await credits.get()).credits
+      view.estimate = { state: 'done', credits: total, balance: bal, items, note: codex ? `GPT(Codex) 엔진 ${codex}장은 Higgsfield 크레딧을 쓰지 않습니다` : undefined }
+    } catch (e) {
+      view.estimate = { state: 'failed', error: (e as Error).message.split('\n')[0] }
+    }
+    this.emit({ t: 'spend', request: view })
   }
 
   // ── 승인 · 생성 ─────────────────────────────────────────────────────────
@@ -633,6 +678,7 @@ export class AgentHost {
       mcp.resolveSpendRequest(requestId, 'rejected', { includeNeighbors }, msg)
       view.status = 'failed'
       view.error = msg
+      void this.services.notify?.push({ level: 'fail', title: `${SPEND_LABEL[view.kind] ?? '생성'} 시작 못 함`, lines: [msg], target: spendTarget(view), root: this.store.root })
     }
     this.emit({ t: 'spend', request: view })
   }
@@ -655,6 +701,7 @@ export class AgentHost {
     if (view) {
       view.status = e.failed && !e.done ? 'failed' : 'done'
       this.emit({ t: 'spend', request: view })
+      this.notifyRequestDone(view, e.done, e.failed)
       if (view.kind === 'image_generate' && e.done > 0) void this.runDrift(view)
     }
     const rest = this.pendingRest.get(e.requestId)
@@ -665,6 +712,25 @@ export class AgentHost {
         this.mcp.createSpendRequest((req?.kind ?? 'conti_generate') as SpendKind, rest.count, rest.args, e.requestId)
       }
     }
+  }
+
+  /** 생성 묶음이 끝났다 — 몇 장 됐고 몇 장 안 됐는지, 안 된 컷과 이유. 잔액도 다시 읽는다 */
+  private notified = new Map<string, string>()
+  private notifyRequestDone(view: SpendRequestView, done: number, failed: number) {
+    // 같은 결과로 두 번 알리지 않는다 (작업 여럿이 동시에 끝나면 request_done 이 여러 번 온다). 다시 돌려 결과가 바뀌면 새로 알린다
+    const key = `${done}/${failed}`
+    if (this.notified.get(view.requestId) === key) return
+    this.notified.set(view.requestId, key)
+    const label = SPEND_LABEL[view.kind] ?? '생성'
+    const jobs = this.jobsvc?.list(view.requestId) ?? []
+    const bad = jobs.filter((j) => j.status !== 'done')
+    const title = !failed ? `${label} ${done}장 완료` : !done ? `${label} ${failed}장 실패` : `${label}: ${done}장 성공 · ${failed}장 실패`
+    const lines = bad.slice(0, 5).map((j) => `${targetLabel(j)} — ${j.error ?? j.status}`)
+    if (bad.length > 5) lines.push(`외 ${bad.length - 5}장`)
+    const firstBad = bad.find((j) => j.target.type === 'shot')
+    const target = spendTarget(view, firstBad?.target.type === 'shot' ? firstBad.target.shotNo : undefined)
+    void this.services.notify?.push({ level: !failed ? 'ok' : done ? 'warn' : 'fail', title, lines, target, root: this.store.root })
+    void this.services.credits?.get(true)
   }
 
   /** 검증용 — 스토어 직접 수정 (AI 반영 단계 대신) */

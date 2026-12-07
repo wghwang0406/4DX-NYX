@@ -14,7 +14,6 @@ agent-bundle/
     conti-breakdown/SKILL.md   샷 분해 → shots_propose_breakdown 한 번 → 수락 대기
     conti-generate/SKILL.md    prompts_set 슬롯 → conti_generate 파일럿 → 배치 / stale만 재생성
     conti-edit/SKILL.md        "0030 로우앵글로" 류 수정 → shots_update/insert/delete, image_edit(NBP 우선)
-    feedback-apply/SKILL.md    뷰어 코멘트 → 변경안 → 반영 → feedback_update (M6 이후)
     Lira/SKILL.md              ┐ 힉스필드 원문 규격 — 바이트 그대로. 수정 금지
     Cinedance/SKILL.md         │ (이미지 / 영상 / 연기)
     Acting/SKILL.md            ┘

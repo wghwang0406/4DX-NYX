@@ -74,9 +74,11 @@ export const demoScenes: Scene[] = [
   },
 ]
 
-export const navItems = ['Sources', 'Assets', 'Shots', 'Conti', 'Images', 'Publish', 'Video'] as const
+export const navItems = ['Sources', 'Assets', 'Shots', 'Conti', 'Images', 'Video'] as const
+/** 메뉴에 보이는 이름 — Conti 단계는 룩을 잡는 단계라 Look 으로 보인다 (내부 값은 그대로) */
+export const navLabel: Record<(typeof navItems)[number], string> = { Sources: 'Sources', Assets: 'Assets', Shots: 'Shots', Conti: 'Look', Images: 'Images', Video: 'Video' }
 
 /** 예전 이름(주소·저장값)을 새 이름으로 */
 // Conti Export 는 없어졌다 — 시트 저장은 Conti 화면의 [크게 보기]
-export const legacyNav: Record<string, (typeof navItems)[number]> = { 소스: 'Sources', 에셋: 'Assets', '샷 분해': 'Shots', 콘티: 'Conti', 레이아웃: 'Conti', 'Conti Export': 'Conti', 이미지: 'Images', 게시: 'Publish', 영상: 'Video' }
+export const legacyNav: Record<string, (typeof navItems)[number]> = { 소스: 'Sources', 에셋: 'Assets', '샷 분해': 'Shots', 콘티: 'Conti', 레이아웃: 'Conti', 'Conti Export': 'Conti', 이미지: 'Images', 영상: 'Video', 룩: 'Conti', Look: 'Conti' }
 export type NavItem = (typeof navItems)[number]

@@ -2,11 +2,10 @@ import { useEffect, useState } from 'react'
 import { CheckCircle2, AlertTriangle, LogIn, RefreshCw, ArrowRight, ArrowLeft, Copy, Loader2 } from 'lucide-react'
 import type { AccountStatus, AuthTool } from '../../../shared/auth-ipc'
 import type { ToolStatus } from '../../../shared/ipc'
-import { ServerSettings } from './SettingsView'
 
-const STEPS = ['환영', 'AI 계정', '도구', '게시 서버', '시작'] as const
+const STEPS = ['환영', 'AI 계정', '도구', '시작'] as const
 
-/** 첫 실행 안내 — 로그인·도구·게시 서버를 한 번에 점검한다. 언제든 설정에서 다시 할 수 있다. */
+/** 첫 실행 안내 — 로그인·도구를 한 번에 점검한다. 언제든 설정에서 다시 할 수 있다. */
 export default function Onboarding({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0)
   const [accounts, setAccounts] = useState<AccountStatus[] | null>(null)
@@ -52,19 +51,19 @@ export default function Onboarding({ onDone }: { onDone: () => void }) {
           {step === 0 && (
             <div>
               <div className="text-[20px] font-semibold">NYX 에 오신 것을 환영합니다</div>
-              <p className="mt-2 text-muted">시나리오(PDF)나 영상 콘티를 넣으면 에셋 → 샷 분해 → 콘티 이미지 → 시트(PDF) → 사내 게시·리뷰까지 한 흐름으로 만듭니다.</p>
+              <p className="mt-2 text-muted">시나리오(PDF)나 영상 콘티를 넣으면 에셋 → 샷 분해 → 룩(콘티) → 최종 이미지 → 영상까지 한 흐름으로 만듭니다.</p>
               <ol className="mt-4 space-y-1.5 text-[12.5px]">
                 <li>
-                  <b>Sources</b> — 시나리오 PDF 를 넣으면 씬이 나뉩니다. 영상 콘티는 컷·대사를 찾아 원본 프레임으로 채웁니다.
+                  <b>Sources</b> — 먼저 포맷(화면비·해상도)과 룩(실사·애니·3D·스케치)을 정합니다. 시나리오 PDF 를 넣으면 씬이 나뉩니다. 영상 콘티는 컷·대사를 찾아 원본 프레임으로 채웁니다.
                 </li>
                 <li>
                   <b>Assets · Shots</b> — 오른쪽 AI 채팅에 "이 씬 샷 분해해줘"처럼 말하면 됩니다. 슬래시 명령은 필요 없습니다.
                 </li>
                 <li>
-                  <b>Conti</b> — 컷을 골라 크게 보고 주석·사이즈·앵글을 고칩니다. 생성은 항상 승인 카드를 거치고, "1장만 먼저"로 그림체를 확인할 수 있습니다.
+                  <b>Look</b> — 콘티(스케치) 또는 룩으로 컷을 그려 보고, 시트에서 샷 번호를 눌러 고칩니다. 생성은 항상 승인 카드를 거치고, "1장만 먼저"로 그림체를 확인할 수 있습니다.
                 </li>
                 <li>
-                  <b>Images · Publish</b> — 콘티를 보고 영상으로 넘어갈 최종 이미지를 만듭니다. 콘티 시트는 Conti 화면에서 [크게 보기·저장] 으로 PDF·PNG 로 뽑습니다.
+                  <b>Images · Video</b> — 룩을 그대로 쓰거나 최종 이미지로 바꾸고, 영상 설정(모델·길이·멀티샷)을 잡습니다. 시트는 Look 화면에서 [크게 보기·저장] 으로 PDF·PNG 로 뽑습니다.
                 </li>
               </ol>
               <p className="mt-4 text-[12px] text-muted">다음 몇 단계에서 로그인과 필요한 도구를 점검합니다. 2–3분이면 끝납니다.</p>
@@ -137,16 +136,6 @@ export default function Onboarding({ onDone }: { onDone: () => void }) {
           )}
 
           {step === 3 && (
-            <div>
-              <div className="text-[16px] font-semibold">게시 서버 (선택)</div>
-              <p className="mt-1 text-[12.5px] text-muted">팀 사내 뷰어 서버 주소와 게시 토큰을 받았다면 넣어 두세요. 콘티를 링크로 공유하고 리뷰 코멘트를 받아옵니다. 없으면 건너뛰어도 됩니다.</p>
-              <div className="mt-3">
-                <ServerSettings />
-              </div>
-            </div>
-          )}
-
-          {step === 4 && (
             <div>
               <div className="text-[18px] font-semibold">준비됐습니다</div>
               <ul className="mt-3 space-y-1 text-[12.5px]">

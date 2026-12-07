@@ -4,6 +4,8 @@ export interface AppSettings {
   onboardedAt?: number
   /** 이 버전 알림은 다시 보지 않기 */
   skipVersion?: string
+  /** 새 버전을 알려 줄 서버 주소 (/api/app/latest). 없으면 새 버전 확인을 하지 않는다 */
+  updateUrl?: string
 }
 
 export interface UpdateInfo {

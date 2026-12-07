@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { ChevronsLeft, ChevronsRight, ChevronDown, ChevronRight, Folder, FileText, Film, Box, ListTree, LayoutGrid, Image, Send, Settings, Clapperboard } from 'lucide-react'
+import { ChevronsLeft, ChevronsRight, ChevronDown, ChevronRight, Folder, FileText, Film, Box, ListTree, LayoutGrid, Image, Settings, Clapperboard } from 'lucide-react'
 import type { Scene, NavItem } from '../data/sampleScene'
-import { navItems } from '../data/sampleScene'
+import { navItems, navLabel } from '../data/sampleScene'
 import ProjectSwitcher from './ProjectSwitcher'
+import CreditsChip from './CreditsChip'
 
 const navIcons: Record<NavItem, typeof Film> = {
   Sources: Film,
@@ -10,7 +11,6 @@ const navIcons: Record<NavItem, typeof Film> = {
   Shots: ListTree,
   Conti: LayoutGrid,
   Images: Image,
-  Publish: Send,
   Video: Clapperboard,
 }
 
@@ -110,19 +110,20 @@ export default function Sidebar({ open, onToggle, projectTitle, scenes, activeSe
               <button
                 key={item}
                 onClick={() => onSelectNav(item)}
-                title={item}
+                title={navLabel[item]}
                 className={`mb-0.5 flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left ${
                   active ? 'bg-accent-soft text-ink' : 'text-muted hover:bg-panel-2 hover:text-ink'
                 } ${open ? '' : 'justify-center'}`}
               >
                 <Icon size={16} className="shrink-0" />
-                {open && <span className="truncate">{item}</span>}
+                {open && <span className="truncate">{navLabel[item]}</span>}
               </button>
             )
           })}
         </nav>
 
         <div className="mt-auto px-2 pb-3">
+          <CreditsChip open={open} />
           <button
             onClick={onDiagnostics}
             title="설정 — 계정 로그인 · 도구 진단"

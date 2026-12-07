@@ -1,3 +1,4 @@
+import type { SpendEstimate } from './notify-ipc'
 // AI 채팅 ↔ 렌더러 계약 (packages/agents 의 AgentEvent 를 그대로 흘려보낸다)
 export type AgentKind = 'claude' | 'codex'
 
@@ -61,6 +62,8 @@ export interface SpendRequestView {
   analysis?: { state: 'running' | 'done' | 'failed'; analyzed?: number; locationMap?: boolean; error?: string }
   /** 이미지 배치 뒤 드리프트 확인 한 줄 (Step 9, 생성 0장) */
   drift?: string
+  /** 예상 크레딧 · 지금 잔액 (generate cost / account status — 둘 다 크레딧 0) */
+  estimate?: SpendEstimate
 }
 
 /** 승인 카드를 펼쳤을 때 보여줄 계획 (무료 — 크레딧은 표시하지 않는다) */

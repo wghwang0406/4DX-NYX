@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { Scene } from '../data/sampleScene'
 
@@ -6,9 +7,11 @@ interface Props {
   scenes: Scene[]
   onSwitch: (seq: string) => void
   projectTitle: string
+  /** 오른쪽 끝 (알림 종) */
+  right?: ReactNode
 }
 
-export default function Header({ scene, scenes, onSwitch, projectTitle }: Props) {
+export default function Header({ scene, scenes, onSwitch, projectTitle, right }: Props) {
   const idx = scene ? scenes.findIndex((s) => s.seq === scene.seq) : -1
   const prev = idx > 0 ? scenes[idx - 1] : undefined
   const next = idx >= 0 ? scenes[idx + 1] : undefined
@@ -27,25 +30,28 @@ export default function Header({ scene, scenes, onSwitch, projectTitle }: Props)
         </h1>
       </div>
 
-      {scene && (
-        <div className="no-drag flex items-center rounded-lg border border-line bg-panel p-1">
-          <button disabled={!prev} onClick={() => prev && onSwitch(prev.seq)} className="rounded-md p-1 text-muted hover:text-ink disabled:opacity-30">
-            <ChevronLeft size={16} />
-          </button>
-          {window.map((s) => (
-            <button
-              key={s.seq}
-              onClick={() => onSwitch(s.seq)}
-              className={`mx-0.5 rounded-md px-3 py-1 text-[12.5px] ${s.seq === scene.seq ? 'bg-accent text-white' : 'text-muted hover:text-ink'}`}
-            >
-              {s.seq}
+      <div className="flex items-center gap-2">
+        {scene && (
+          <div className="no-drag flex items-center rounded-lg border border-line bg-panel p-1">
+            <button disabled={!prev} onClick={() => prev && onSwitch(prev.seq)} className="rounded-md p-1 text-muted hover:text-ink disabled:opacity-30">
+              <ChevronLeft size={16} />
             </button>
-          ))}
-          <button disabled={!next} onClick={() => next && onSwitch(next.seq)} className="rounded-md p-1 text-muted hover:text-ink disabled:opacity-30">
-            <ChevronRight size={16} />
-          </button>
-        </div>
-      )}
+            {window.map((s) => (
+              <button
+                key={s.seq}
+                onClick={() => onSwitch(s.seq)}
+                className={`mx-0.5 rounded-md px-3 py-1 text-[12.5px] ${s.seq === scene.seq ? 'bg-accent text-white' : 'text-muted hover:text-ink'}`}
+              >
+                {s.seq}
+              </button>
+            ))}
+            <button disabled={!next} onClick={() => next && onSwitch(next.seq)} className="rounded-md p-1 text-muted hover:text-ink disabled:opacity-30">
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        )}
+        {right}
+      </div>
     </header>
   )
 }

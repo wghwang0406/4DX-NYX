@@ -12,8 +12,9 @@ import { AgentHost } from './agent-host'
 import { AuthManager } from './auth'
 import { LayoutService } from './layout'
 import { VideoService } from './video'
-import { PublishService } from './publish'
 import { AppInfo } from './appinfo'
+import { Notifier, CreditsService } from './notify'
+import { RealHiggsfieldCli } from '@conti/genengine'
 import { buildMenu } from './menu'
 import type { ExportKind } from '../shared/layout-ipc'
 import type { AuthTool, LoginOptions } from '../shared/auth-ipc'
@@ -42,6 +43,15 @@ async function pushRecent(root: string, title: string, code: string) {
 
 export function registerIpc(getWindow: () => BrowserWindow | null) {
   const broadcast = (change: StoreChange) => getWindow()?.webContents.send('store:change', change)
+  // 앱 전체 — 알림 센터 · 계정 크레딧 (프로젝트가 바뀌어도 하나)
+  const notify = new Notifier(getWindow)
+  const credits = new CreditsService(getWindow, () => new RealHiggsfieldCli({ bin: process.env.CONTI_HIGGSFIELD_BIN || undefined }))
+  ipcMain.handle('notify:list', () => notify.list())
+  ipcMain.handle('notify:markRead', (_e, ids?: string[]) => notify.markRead(ids))
+  ipcMain.handle('notify:clear', () => notify.clear())
+  ipcMain.handle('credits:get', (_e, force?: boolean) => credits.get(force))
+  setTimeout(() => void credits.get(), 3000)
+  setInterval(() => void credits.get(true), 5 * 60_000).unref()
 
   async function attach(s: ProjectStore, root: string) {
     unsubscribe?.()
@@ -51,12 +61,11 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
     const unsubStore = s.onChange((e) =>
       broadcast(e.type === 'project' ? { type: 'project' } : e.type === 'assets' ? { type: 'assets', ep: e.ep } : { type: 'sequence', seq: e.sequence.seq }),
     )
-    host = new AgentHost(s, getWindow, undefined, { list: (f) => publish.list(f), update: (id, st, o) => publish.update(id, st, o) })
+    host = new AgentHost(s, getWindow, undefined, { notify, credits })
     host.start().catch((err) => console.error('AgentHost start failed', err))
     watcher = new MdWatcher(s)
     const unsubWatch = watcher.onPending((list) => broadcast({ type: 'md-pending', count: list.length }))
     watcher.start()
-    publish.startPolling()
     unsubscribe = () => {
       unsubStore()
       unsubWatch()
@@ -323,32 +332,41 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
   const video = new VideoService(() => store, getWindow)
   ipcMain.handle('video:pick', (_e, kind) => video.pick(kind))
   ipcMain.handle('video:suggest', () => video.suggest())
-  ipcMain.handle('video:import', (_e, o) => video.import(o))
+  ipcMain.handle('video:import', async (_e, o) => {
+    try {
+      const r = await video.import(o)
+      const lines = [`샷 ${r.shots}개 · 패널 ${r.panels}개 · 확인 필요 ${r.review}개`, ...(r.ai?.error ? [`AI 분석 실패: ${r.ai.error}`] : []), ...r.warnings.slice(0, 3)]
+      void notify.push({ level: r.ai?.error || r.warnings.length ? 'warn' : 'ok', title: `영상 콘티 가져오기 끝 (${r.seq})`, lines, target: { nav: 'Conti', seq: r.seq }, root: store?.root })
+      return r
+    } catch (e) {
+      void notify.push({ level: 'fail', title: '영상 콘티 가져오기 실패', lines: [(e as Error).message], target: { nav: 'Sources' }, root: store?.root })
+      throw e
+    }
+  })
 
   // 레이아웃 — 템플릿·미리보기·출력
   const layout = new LayoutService(() => store, getWindow)
   layout.watchTemplates()
   ipcMain.handle('layout:templates', () => layout.list())
   ipcMain.handle('layout:render', (_e, seq: string | null, opts) => layout.render(seq, opts))
-  ipcMain.handle('layout:export', (_e, seq: string, kind: ExportKind, opts) => layout.export(seq, kind, opts))
+  ipcMain.handle('layout:export', async (_e, seq: string, kind: ExportKind, opts) => {
+    const what = kind === 'pdf' ? '시트 PDF' : kind === 'png' ? '시트 PNG' : '애니매틱 영상'
+    try {
+      const r = await layout.export(seq, kind, opts)
+      void notify.push({ level: 'ok', title: `${what} 저장 (${seq} v${r.version})`, lines: [`${r.files.length}개 파일${r.reused ? ' · 바뀐 게 없어 이전 출력을 그대로 씀' : ''}`], target: { nav: 'Conti', seq }, root: store?.root })
+      return r
+    } catch (e) {
+      void notify.push({ level: 'fail', title: `${what} 저장 실패 (${seq})`, lines: [(e as Error).message], target: { nav: 'Conti', seq }, root: store?.root })
+      throw e
+    }
+  })
   ipcMain.handle('layout:history', (_e, seq: string) => layout.history(seq))
   ipcMain.handle('layout:reveal', (_e, rel: string) => layout.reveal(rel))
   ipcMain.handle('layout:setTemplate', (_e, id: string) => layout.setProjectTemplate(id))
   ipcMain.handle('layout:duplicate', (_e, id: string, name?: string) => layout.duplicate(id, name))
   ipcMain.handle('layout:openFolder', (_e, id: string) => layout.openFolder(id))
-  // 게시·피드백 (사내 뷰어 서버)
-  const publish = new PublishService(() => store, getWindow, layout)
-  ipcMain.handle('publish:settings', () => publish.settings())
-  ipcMain.handle('publish:saveSettings', (_e, url: string, token?: string) => publish.saveSettings(url, token))
-  ipcMain.handle('publish:test', () => publish.test())
-  ipcMain.handle('publish:publish', (_e, seq: string, o) => publish.publish(seq, o))
-  ipcMain.handle('publish:history', (_e, seq: string, refresh?: boolean) => (refresh ? publish.refreshHistory(seq).catch(() => publish.history(seq)) : publish.history(seq)))
-  ipcMain.handle('publish:revoke', (_e, id: string) => publish.revoke(id))
-  ipcMain.handle('feedback:list', (_e, f) => publish.list(f))
-  ipcMain.handle('feedback:pull', () => publish.pull())
-  ipcMain.handle('feedback:update', (_e, id: string, state, note?: string) => publish.update(id, state, { note }))
   // 앱 — 첫 실행 안내·새 버전·진단 내보내기
-  const appInfo = new AppInfo(getWindow, () => store, () => publish.connection())
+  const appInfo = new AppInfo(getWindow, () => store)
   ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('app:settings', () => appInfo.settings())
   ipcMain.handle('app:setSettings', (_e, patch) => appInfo.setSettings(patch))
@@ -357,7 +375,6 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
   ipcMain.handle('app:exportDiagnostics', () => appInfo.exportDiagnostics())
   setTimeout(() => void appInfo.checkUpdate(), 8000) // 켜고 조금 뒤 한 번, 이후 6시간마다
   setInterval(() => void appInfo.checkUpdate(), 6 * 3600_000).unref()
-  ipcMain.handle('feedback:applyWithAi', (_e, seq: string, ids?: string[]) => requireHost().feedbackTask(seq, ids))
 
   ipcMain.handle('sequence:setAnnotations', (_e, seq: string, shotId: string, panelIndex: number, annotations) => {
     const s = requireStore()
@@ -411,7 +428,14 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
   }
   ipcMain.handle('agent:availability', () => requireHost().availability())
   ipcMain.handle('assets:koToEn', (_e, ep: string, id: string, items: KoToEnItem[]) => requireHost().koToEn(ep, id, items))
-  ipcMain.handle('assets:reconcileKo', (_e, ep: string, ids: string[], force?: KoPairEn[]) => requireHost().reconcileKo(ep, ids, force))
+  ipcMain.handle('assets:reconcileKo', async (_e, ep: string, ids: string[], force?: KoPairEn[]) => {
+    try {
+      return await requireHost().reconcileKo(ep, ids, force)
+    } catch (e) {
+      void notify.push({ level: 'warn', title: `한·영 맞추기 실패 (에셋 ${ids.length}개)`, lines: [(e as Error).message], target: { nav: 'Assets' }, root: store?.root })
+      throw e
+    }
+  })
   ipcMain.handle('assets:history', (_e, ep: string, id: string) => requireStore().assetHistory(ep, id))
   ipcMain.handle('assets:restore', async (_e, ep: string, id: string, entryId: string) => ({ staleShots: (await requireStore().restoreAsset(ep, id, entryId)).staleShots }))
   ipcMain.handle('assets:restoreImage', async (_e, ep: string, id: string, view: string, versionId: string) => ({
@@ -443,7 +467,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
     currentRoot: () => store?.root ?? null,
     layout,
     video,
-    publish,
+    notify,
+    credits,
     appInfo,
     /** 검증용 — 대화상자 없이 시나리오 파일 미리보기 (PDF·txt) */
     importPreview: (file: string) => importFile(requireStore(), file),
@@ -551,18 +576,20 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
         if (process.env.CONTI_E2E_SHOTDIR) await writeFile(join(process.env.CONTI_E2E_SHOTDIR, 'card_done.png'), (await win.webContents.capturePage()).toPNG())
         return { login: before, card, request: h.spendList().find((r) => r.requestId === req.requestId), jobs, shots: dump() }
       }
+      // 승인 전 예상 크레딧 (generate cost — 가짜 CLI 는 장당 0.25)
+      for (let i = 0; i < 40 && h.spendList().find((r) => r.requestId === req.requestId)?.estimate?.state !== 'done' && h.spendList().find((r) => r.requestId === req.requestId)?.estimate?.state !== 'failed'; i++) await new Promise((r) => setTimeout(r, 250))
+      const estimate = h.spendList().find((r) => r.requestId === req.requestId)?.estimate
       const preview = await h.spendPreview(req.requestId, undefined, engine)
       await h.spendDecide(req.requestId, decision, undefined, engine)
       const jobs = await waitAll(req.requestId)
       // 파일럿이면 후속 카드가 생겼는지 (승인하지 않고 둔다)
-      await new Promise((r) => setTimeout(r, 500))
+      await new Promise((r) => setTimeout(r, 800))
       const followUp = h.spendList().find((r) => r.parentRequestId === req.requestId)
-      return { request: h.spendList().find((r) => r.requestId === req.requestId), preview, jobs, followUp, shots: dump() }
+      return { request: h.spendList().find((r) => r.requestId === req.requestId), estimate, preview, jobs, followUp, shots: dump(), notifications: (await notify.list()).slice(0, 3), credits: await credits.get() }
     },
     shutdown: async () => {
       await auth.stop().catch(() => {})
       layout.stop()
-      publish.stop()
       await host?.stop().catch(() => {})
       await watcher?.stop().catch(() => {})
     },

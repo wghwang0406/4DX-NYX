@@ -21,7 +21,7 @@ else {
   const nyx = join(appData, 'NYX')
   const old = join(appData, '@conti', 'studio')
   // Chromium 이 시작하자마자 NYX 폴더(캐시 등)를 만들어 버리므로 "폴더가 있나"가 아니라 "앱 데이터가 있나"로 판단한다
-  const hasData = (d: string) => ['recent.json', 'settings.json', 'publish.json', 'py-env'].some((f) => existsSyncFs(join(d, f)))
+  const hasData = (d: string) => ['recent.json', 'settings.json', 'py-env'].some((f) => existsSyncFs(join(d, f)))
   app.setPath('userData', !hasData(nyx) && hasData(old) ? old : nyx)
 }
 installLogging()
@@ -465,7 +465,7 @@ function createWindow(): BrowserWindow {
         const r: Record<string, unknown> = {}
         try {
           const h = ipcHandle!
-          if (process.env.CONTI_E2E_SERVER) await h.publish.saveSettings(process.env.CONTI_E2E_SERVER, process.env.CONTI_E2E_TOKEN)
+          if (process.env.CONTI_E2E_SERVER) await h.appInfo.setSettings({ updateUrl: process.env.CONTI_E2E_SERVER })
           r.update = await h.appInfo.checkUpdate()
           r.settings = await h.appInfo.setSettings({ onboarded: true, onboardedAt: 1 })
           r.diag = await h.appInfo.exportDiagnostics(process.env.CONTI_E2E_DIAGDIR ?? '/tmp')
@@ -474,89 +474,6 @@ function createWindow(): BrowserWindow {
         } catch (e) {
           r.error = String((e as Error).stack ?? e)
         }
-        await writeFile(out, JSON.stringify(r, null, 2))
-        app.quit()
-      }, 2500)
-    })
-  } else if (process.env.CONTI_E2E_QA6) {
-    // M6: 게시 → 리뷰어(브라우저 창)가 0030 에 코멘트 → 스튜디오가 가져옴 → 반영 → v2 게시 → "v2에서 반영됨"
-    win.webContents.once('did-finish-load', () => {
-      setTimeout(async () => {
-        const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-qa6.json'
-        const shots = process.env.CONTI_E2E_SHOTDIR ?? '/tmp'
-        const seq = process.env.CONTI_E2E_QA6!
-        const target = process.env.CONTI_E2E_TARGET ?? '0030'
-        const r: Record<string, unknown> = {}
-        const wait = (ms: number) => new Promise((res) => setTimeout(res, ms))
-        const pub = ipcHandle!.publish
-        let viewer: BrowserWindow | null = null
-        try {
-          await pub.saveSettings(process.env.CONTI_E2E_SERVER!, process.env.CONTI_E2E_TOKEN!)
-          r.test = await pub.test()
-          const t1 = Date.now()
-          const v1 = await pub.publish(seq, { status: '컨펌용' })
-          r.v1 = { ...v1, ms: Date.now() - t1 }
-          // 리뷰어 = 별도 브라우저 창 (앱과 세션 분리)
-          viewer = new BrowserWindow({ width: 1440, height: 960, show: false, webPreferences: { partition: 'reviewer' } })
-          const vjs = (code: string) => viewer!.webContents.executeJavaScript(code)
-          await viewer.loadURL(v1.url)
-          await vjs(`localStorage.setItem('nyx_name', '김감독'); location.reload(); true`)
-          await wait(1800)
-          // 시트의 0030 칸 가운데를 누른다 (pointer 이벤트)
-          r.click = await vjs(`(async () => {
-            const pages = [...document.querySelectorAll('.page')]
-            for (const pg of pages) {
-              const hot = [...pg.querySelectorAll('.hot')].find((h) => true && h.style && pg.querySelector('img'))
-            }
-            const data = await (await fetch('/api/r/' + location.pathname.split('/')[2])).json()
-            const pi = data.manifest.pages.findIndex((p) => p.panels.some((x) => x.shotNo === '${target}'))
-            if (pi < 0) return 'no panel'
-            const rect = data.manifest.pages[pi].panels.find((x) => x.shotNo === '${target}')
-            const pg = document.querySelectorAll('.page')[pi]
-            pg.scrollIntoView()
-            await new Promise((r) => setTimeout(r, 300))
-            const b = pg.getBoundingClientRect()
-            const x = b.left + (rect.x + rect.w / 2) * b.width, y = b.top + (rect.y + rect.h / 2) * b.height
-            const ev = (type) => new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 1 })
-            pg.dispatchEvent(ev('pointerdown')); pg.dispatchEvent(ev('pointerup'))
-            await new Promise((r) => setTimeout(r, 300))
-            const ta = document.querySelector('.composer textarea')
-            if (!ta) return 'no composer'
-            const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
-            set.call(ta, '너무 멀어요, 얼굴이 안 보여요. 바스트로 당겨 주세요.')
-            ta.dispatchEvent(new Event('input', { bubbles: true }))
-            await new Promise((r) => setTimeout(r, 100))
-            ;[...document.querySelectorAll('.composer button')].find((b) => b.textContent.includes('남기기')).click()
-            await new Promise((r) => setTimeout(r, 800))
-            return document.querySelector('.composer') ? 'composer still open' : 'ok'
-          })()`)
-          await wait(500)
-          await writeFile(join(shots, 'qa6_reviewer_v1.png'), (await viewer.webContents.capturePage()).toPNG())
-          // 영상 시각 코멘트도 (영상 게시본일 때)
-          // 스튜디오가 가져온다
-          r.pull = await pub.pull()
-          const items = await pub.list({ seq })
-          r.inbox = items.map((i) => ({ shotNo: i.shotNo, kind: i.kind, text: i.text, author: i.author, state: i.state, label: i.label }))
-          const it = items.find((i) => i.shotNo === target && i.kind !== 'verdict')
-          if (!it) throw new Error('코멘트가 스튜디오에 안 왔습니다')
-          // 반영 (AI 단계 대신 같은 결과: 샷사이즈를 바꾸고 applied 표시)
-          const store = ipcHandle!.storeSnapshot(seq)!
-          const shot = store.shots.find((x) => x.no === target)!
-          await ipcHandle!.agentHost()!.updateShotForTest(seq, shot.id, { sizeCode: 'MCU' })
-          r.applied = await pub.update(it.commentId, 'applied', { note: `${target} → 바스트(MCU)` })
-          const t2 = Date.now()
-          const v2 = await pub.publish(seq, { status: '컨펌용' })
-          r.v2 = { ...v2, ms: Date.now() - t2 }
-          r.after = (await pub.list({ seq, state: 'all' })).filter((i) => i.commentId === it.commentId).map((i) => ({ state: i.state, resolvedIn: i.resolvedIn, pendingSync: i.pendingSync }))
-          await viewer.loadURL(v2.url)
-          await wait(1800)
-          r.viewerV2 = await vjs(`[...document.querySelectorAll('.link')].find((b) => b.textContent === '전체')?.click(), new Promise((r) => setTimeout(() => r([...document.querySelectorAll('.done')].map((d) => d.textContent)), 500))`)
-          await writeFile(join(shots, 'qa6_reviewer_v2.png'), (await viewer.webContents.capturePage()).toPNG())
-          r.history = (await pub.refreshHistory(seq)).map((h) => ({ label: h.label, comments: h.comments, archive: h.archive.status }))
-        } catch (e) {
-          r.error = String((e as Error).stack ?? e)
-        }
-        viewer?.destroy()
         await writeFile(out, JSON.stringify(r, null, 2))
         app.quit()
       }, 2500)
