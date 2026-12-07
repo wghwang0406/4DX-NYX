@@ -28,6 +28,11 @@ const api: Api = {
     updateShot: (seq, shotId, patch) => invoke('sequence:updateShot', seq, shotId, patch),
     setCurrentVersion: (seq, shotId, versionId, stage) => invoke('sequence:setCurrentVersion', seq, shotId, versionId, stage),
     promoteLook: (seq, shotNos, force) => invoke('sequence:promoteLook', seq, shotNos, force),
+    group: (seq, shotIds, opts) => invoke('sequence:group', seq, shotIds, opts),
+    setVideoPlan: (seq, shotId, patch) => invoke('sequence:setVideoPlan', seq, shotId, patch),
+    videoEstimate: (seq) => invoke('sequence:videoEstimate', seq),
+    updateGroup: (seq, groupId, patch) => invoke('sequence:updateGroup', seq, groupId, patch),
+    ungroup: (seq, groupId) => invoke('sequence:ungroup', seq, groupId),
     setAnnotations: (seq, shotId, panelIndex, annotations) => invoke('sequence:setAnnotations', seq, shotId, panelIndex, annotations),
   },
   screenplay: {

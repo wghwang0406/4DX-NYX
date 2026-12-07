@@ -5,7 +5,7 @@ description: |
   대사 한 줄 = 독립 샷(예외 없음), [대사]/[반응] 태그, 액션 비트, wide→medium→close 드릴다운,
   첫 프레임 점유. 코드 검증 오류는 고쳐 재제출(최대 3회), 표를 보여주고 수락 대기.
   Use when: "샷 분해", "샷 나눠줘", "브레이크다운", "컷 리스트 만들어", "conti-breakdown", "S41 분해".
-allowed-tools: mcp__conti__project_get, mcp__conti__sequence_get, mcp__conti__scene_get, mcp__conti__assets_list, mcp__conti__shots_list, mcp__conti__shots_propose_breakdown, mcp__conti__spec_get, mcp__conti__ui_focus
+allowed-tools: mcp__conti__shots_group, mcp__conti__shots_ungroup, mcp__conti__review_ask, mcp__conti__project_get, mcp__conti__sequence_get, mcp__conti__scene_get, mcp__conti__assets_list, mcp__conti__shots_list, mcp__conti__shots_propose_breakdown, mcp__conti__spec_get, mcp__conti__ui_focus
 ---
 
 # conti-breakdown — 샷 분해
@@ -82,3 +82,10 @@ shots_propose_breakdown {
 ```
 
 수락 전엔 생성 단계로 넘어가지 않는다. 사용자가 수정을 말하면 전체를 재제출하지 말고 `conti-edit` 스킬 방식(`shots_update` / `shots_insert`)으로 그 샷만 고친다.
+
+## 멀티샷 (선택)
+
+분해가 수락된 뒤, 같은 셋업에서 이어지는 짧은 액션 컷(예: 손 → 얼굴 → 반응)은 영상에서 멀티샷 하나로 가는 게 자연스럽다.
+사용자가 원하거나 분명할 때만 `shots_group {seq, shotNos, video:"multishot"}` 로 묶는다(2~9컷, 이어지는 컷만).
+이미지를 한 장(격자)으로 뽑을지(`image:"grid"`, 크레딧 절약 · 컷별로 잘림)는 사용자가 정한다. 애매하면 `review_ask`(area "shots")로 묻는다.
+

@@ -15,6 +15,7 @@ import {
   withKoSync,
   ReviewItem,
   ReviewApply,
+  ShotGroup,
   type AssetHistoryEntry,
   type AssetWriteMeta,
   type Shot,
@@ -148,6 +149,36 @@ export class ProjectStore {
     if (expectedRev != null && s.rev !== expectedRev) throw new Error(`rev 불일치 (현재 ${s.rev})`)
     const shots = s.shots.map((sh) => (sh.id === shotId ? { ...sh, ...patch, id: sh.id } : sh))
     return this.upsertSequence({ ...s, shots })
+  }
+
+  /**
+   * 멀티샷으로 묶기 — 이어지는(지운 컷 제외) 2~9컷. 이미 다른 묶음에 있던 컷은 거기서 빠진다(남은 게 1컷이면 그 묶음은 없어진다).
+   */
+  async groupShots(seq: string, shotIds: string[], opts: Partial<Pick<ShotGroup, 'image' | 'video'>> = {}): Promise<ShotGroup> {
+    const s = this.requireSequence(seq)
+    const live = s.shots.filter((x) => !x.deleted)
+    const idx = shotIds.map((id) => live.findIndex((x) => x.id === id)).sort((a, b) => a - b)
+    if (idx.length < 2 || idx.length > 9) throw new Error('멀티샷은 2~9컷까지 묶을 수 있습니다')
+    if (idx.some((i) => i < 0)) throw new Error('없는 컷이 있습니다')
+    if (idx.some((v, k) => k > 0 && v !== idx[k - 1] + 1)) throw new Error('이어지는 컷만 묶을 수 있습니다')
+    const ids = idx.map((i) => live[i].id)
+    const others = s.groups
+      .map((g) => ({ ...g, shotIds: g.shotIds.filter((x) => !ids.includes(x)) }))
+      .filter((g) => g.shotIds.length >= 2)
+    const g = ShotGroup.parse({ id: randomUUID(), shotIds: ids, ...opts })
+    await this.upsertSequence({ ...s, groups: [...others, g] })
+    return g
+  }
+
+  async updateGroup(seq: string, groupId: string, patch: Partial<Pick<ShotGroup, 'image' | 'video'>>): Promise<void> {
+    const s = this.requireSequence(seq)
+    if (!s.groups.some((g) => g.id === groupId)) throw new Error('묶음이 없습니다')
+    await this.upsertSequence({ ...s, groups: s.groups.map((g) => (g.id === groupId ? ShotGroup.parse({ ...g, ...patch }) : g)) })
+  }
+
+  async ungroup(seq: string, groupId: string): Promise<void> {
+    const s = this.requireSequence(seq)
+    await this.upsertSequence({ ...s, groups: s.groups.filter((g) => g.id !== groupId) })
   }
 
   /**

@@ -2,9 +2,9 @@
 // 실제 크레딧은 JobService 가 쓴다. 계획 자체는 무료라 승인 카드가 펼쳐 보여줄 수 있다.
 import { existsSync } from 'node:fs'
 import { absPath, type ProjectStore } from '@conti/core'
-import { ASSET_VIEWS, MASTER_VIEW, PROJECT_DIRS, type Asset, type AssetKind, type Project, type Sequence, type Shot, type VersionSource } from '@conti/domain'
+import { ASSET_VIEWS, MASTER_VIEW, PROJECT_DIRS, gridShape, type Asset, type AssetKind, type Project, type Sequence, type Shot, type VersionSource } from '@conti/domain'
 import { ROUTE, type ModelTable } from './models'
-import { buildContiPrompt, styleLineFor } from './prompts/conti'
+import { buildContiPrompt, buildGridContiPrompt, styleLineFor } from './prompts/conti'
 import { charPlatePrompt, charSheetPrompt, locMasterPrompt, locViewPrompt, propPrompt } from './prompts/assets'
 import { restylePrompt, surgicalEditPrompt } from './prompts/edit'
 import { buildShotImagePrompt, imageViewsForShotSize, type ImageRef } from './prompts/image'
@@ -20,6 +20,8 @@ export interface ShotTarget {
   shotNo: string
   /** 'image' = 콘티 기반 최종 이미지 단계 (없으면 콘티) */
   stage?: 'conti' | 'image'
+  /** 멀티샷 한 장(격자) — 이 작업은 묶음 첫 컷에 걸리고, 결과를 같은 칸으로 잘라 묶음의 각 컷 버전으로 만든다 */
+  grid?: { shotIds: string[]; shotNos: string[]; rows: number; cols: number }
 }
 export interface AssetTarget {
   type: 'asset'
@@ -162,8 +164,34 @@ async function planConti(ctx: PlanContext, a: { seq: string; shots: string[]; st
   }
   const model = ROUTE.conti
   const plans: JobPlan[] = []
+  // 멀티샷 "한 장" 묶음: 요청에 묶음 컷이 하나라도 있으면 묶음 전체를 격자 한 장으로 (장수·크레딧이 준다)
+  const live = liveShots(seq)
+  const gridDone = new Set<string>()
+  for (const g of seq.groups.filter((x) => x.image === 'grid')) {
+    const gShots = g.shotIds.map((id) => live.find((s) => s.id === id)).filter((s): s is Shot => !!s)
+    if (gShots.length < 2 || !gShots.some((s) => nos.includes(s.no))) continue
+    const { rows, cols } = gridShape(gShots.length)
+    const refs: ReturnType<typeof pickShotRefs> = []
+    for (const s of gShots) for (const r of pickShotRefs(s, assets, ctx.models.maxImages(model))) if (!refs.some((x) => x.file === r.file) && refs.length < ctx.models.maxImages(model)) refs.push(r)
+    const built = buildGridContiPrompt({ project, sequence: seq, shots: gShots, assets, style: a.style, refs, rows, cols })
+    const first = gShots[0]
+    plans.push({
+      kind: 'conti_generate',
+      target: { type: 'shot', ep: seq.ep, seq: seq.seq, shotId: first.id, shotNo: first.no, grid: { shotIds: gShots.map((s) => s.id), shotNos: gShots.map((s) => s.no), rows, cols } },
+      model,
+      params: imageParams(ctx.models, model, project),
+      prompt: built.text,
+      refs: refs.map((r) => ({ file: r.file, label: `${r.tag} ${r.view}` })),
+      source: 'generated',
+      lint: built.warnings,
+      style: a.style,
+    })
+    gShots.forEach((s) => gridDone.add(s.no))
+    notes.push(`멀티샷 ${gShots[0].no}–${gShots[gShots.length - 1].no} (${gShots.length}컷) 은 한 장(${rows}×${cols})으로 그려 컷별로 자릅니다`)
+  }
   for (const no of nos) {
-    const shot = liveShots(seq).find((s) => s.no === no)
+    if (gridDone.has(no)) continue
+    const shot = live.find((s) => s.no === no)
     if (!shot) throw new PlanError(`샷 없음: ${a.seq} ${no}`)
     const refs = pickShotRefs(shot, assets, ctx.models.maxImages(model))
     const built = buildContiPrompt({ project, sequence: seq, shot, assets, style: a.style, refs })
@@ -178,6 +206,11 @@ async function planConti(ctx: PlanContext, a: { seq: string; shots: string[]; st
       lint: built.warnings,
       style: a.style,
     })
+  }
+  // 파일럿이 멀티샷 한 장이었으면 그 묶음 컷은 후속에서 빼고 (이미 그렸다)
+  if (rest) {
+    const left = (rest.args.shots as string[]).filter((no) => !gridDone.has(no))
+    rest = left.length ? { args: { ...rest.args, shots: left }, count: left.length } : undefined
   }
   return { plans, rest, notes }
 }

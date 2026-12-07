@@ -95,3 +95,35 @@ describe('asset variants (nextVariant)', () => {
     expect(nextVariant('@prop_경찰차_B', '경찰차 B', ['@prop_경찰차', '@prop_경찰차_B'])).toEqual({ tag: '@prop_경찰차_C', nameKo: '경찰차 C' })
   })
 })
+
+describe('video units', () => {
+  it('cuts and groups become units; model follows the GenVideo rules', async () => {
+    const { videoUnits, videoParams } = await import('./video')
+    const v = (file: string) => ({ id: file, n: 1, stage: 'conti' as const, file, source: 'generated' as const, createdAt: 1 })
+    const shot = (id: string, extra: object = {}) => ({
+      id,
+      no: id,
+      durationSec: 2,
+      actionKo: '',
+      dialogue: [],
+      panels: [{ id: 'p' + id, index: 0, annotations: [], versions: { conti: [v(`${id}.png`)], image: [] } }],
+      stages: { conti: { status: 'review' as const }, image: { status: 'none' as const }, video: { status: 'none' as const } },
+      ...extra,
+    })
+    const seq = { shots: [shot('0010'), shot('0020'), shot('0030'), shot('0040'), shot('0050')], groups: [{ id: 'g', shotIds: ['0020', '0030', '0040'], image: 'each' as const, video: 'multishot' as const }] }
+    const u = videoUnits(seq as never, '16:9')
+    expect(u.map((x) => `${x.id}:${x.format}:${x.model}`)).toEqual(['0010:single:kling3_0', '0020:multishot:seedance_2_0', '0050:single:kling3_0'])
+    expect(u[1].keyframes).toEqual(['0020.png', '0030.png', '0040.png'])
+    expect(u[1].durationSec).toBe(6)
+    expect(u[1].autoReason).toMatch(/키프레임 3장/)
+    // 21:9 는 Kling 이 없다 → Seedance
+    expect(videoUnits(seq as never, '21:9')[0].model).toBe('seedance_2_0')
+    // 직접 고른 Kling + 레퍼런스 → 경고
+    const k = videoUnits({ ...seq, shots: [shot('0010', { videoPlan: { model: 'kling3_0', refs: ['a.png'] } })], groups: [] } as never, '16:9')[0]
+    expect(k.warnings.join()).toMatch(/레퍼런스/)
+    expect(videoParams(k, '16:9')).toMatchObject({ duration: '3', mode: 'std' })
+    // 묶음 영상이 "컷으로" 면 컷마다
+    expect(videoUnits({ ...seq, groups: [{ ...seq.groups[0], video: 'cuts' }] } as never, '16:9')).toHaveLength(5)
+  })
+})
+

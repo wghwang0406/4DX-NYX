@@ -1,56 +1,242 @@
-import { Clapperboard, Film } from 'lucide-react'
-import type { Sequence } from '@conti/domain'
-import { currentStageFile, fileUrl } from '../data/adapters'
+import { useEffect, useMemo, useState } from 'react'
+import { AlertTriangle, ChevronDown, ChevronRight, Clapperboard, Coins, Film, Plus, X } from 'lucide-react'
+import { ASSET_VIEWS, VIDEO_MODELS, videoUnits, type Asset, type Sequence, type VideoModel, type VideoUnit } from '@conti/domain'
+import { fileUrl } from '../data/adapters'
+import { useProject } from '../state/project'
+import { GROUP_COLORS } from '../components/Timeline'
 
+const FORMAT_LABEL = { single: '컷', multishot: '멀티샷', oneTake: '한 테이크' } as const
 const STATUS_LABEL: Record<string, string> = { none: '아직 없음', queued: '대기', running: '생성 중', review: '확인 필요', done: '완료', stale: '재생성 필요', failed: '실패' }
+const clean = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')
+
+/** 영상 프롬프트에 들어갈 흐름 미리보기 — 형식(GenVideo FORMAT MODE) + 컷별 시간 + 메모. 실제 영문 프롬프트는 생성 때 Cinedance 규격으로 쓴다 */
+function flowPreview(u: VideoUnit): string[] {
+  const lines = [`형식: ${u.format === 'single' ? '한 컷' : u.format === 'multishot' ? `멀티샷 ${u.shots.length}컷 — 한 영상 안에서 컷이 바뀜` : `한 테이크 — ${u.shots.length}컷을 끊김 없이 카메라가 이어 감`}`]
+  const total = u.shots.reduce((n, s) => n + (s.durationSec ?? 2.5), 0) || 1
+  let t = 0
+  for (const s of u.shots) {
+    const d = ((s.durationSec ?? 2.5) / total) * u.durationSec
+    const what = s.dialogue[0]?.text ? `"${s.dialogue[0].text}"` : s.actionKo
+    lines.push(`${t.toFixed(1)}–${(t + d).toFixed(1)}초  ${s.no}  ${what || '—'}`)
+    t += d
+  }
+  if (u.plan.noteKo) lines.push(`연출 메모: ${u.plan.noteKo}`)
+  return lines
+}
 
 /**
- * 최종 VIDEO — 샷별 최종 이미지(없으면 콘티)를 영상으로 넘기는 마지막 단계. 지금은 화면 골격만:
- * 샷마다 시작 그림 · 키프레임 수 · 영상 상태 · 빈 영상 칸. 생성(Kling 3.0 기본 / Seedance, 승인 카드 경유)은 다음에 붙는다.
+ * 최종 VIDEO — 영상 단위(컷 / 멀티샷·한 테이크 묶음)마다 모델·길이·소리·시작/끝 프레임·레퍼런스·연출 메모를 정한다.
+ * 모델은 비우면 자동(Kling 3.0 기본, 키프레임 3장+·레퍼런스·21:9 면 Seedance). 예상 크레딧은 generate cost(무료)로.
+ * 영상 생성 자체는 아직 보류 — 버튼만 있다.
  */
 export default function VideoView({ sequence, selectedShot, onSelect }: { sequence: Sequence; selectedShot: string | null; onSelect: (shotNo: string) => void }) {
-  const shots = sequence.shots.filter((s) => !s.deleted)
+  const { project } = useProject()
+  const aspect = project?.defaults.aspect ?? '16:9'
+  const units = useMemo(() => videoUnits(sequence, aspect), [sequence, aspect])
+  const [open, setOpen] = useState<string | null>(null)
+  const [assets, setAssets] = useState<Asset[]>([])
+  const [est, setEst] = useState<{ units: Array<{ id: string; credits?: number; error?: string }>; total: number; balance?: number } | null>(null)
+  const [estBusy, setEstBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    void window.conti.api.assets.list(sequence.ep).then(setAssets).catch(() => setAssets([]))
+  }, [sequence.ep])
+  useEffect(() => setEst(null), [units])
+
+  const set = (u: VideoUnit, patch: Record<string, unknown>) => {
+    setErr(null)
+    window.conti.api.sequence.setVideoPlan(sequence.seq, u.id, patch).catch((e) => setErr(clean(e)))
+  }
+  const estimate = async () => {
+    setEstBusy(true)
+    setErr(null)
+    try {
+      setEst(await window.conti.api.sequence.videoEstimate(sequence.seq))
+    } catch (e) {
+      setErr(clean(e))
+    } finally {
+      setEstBusy(false)
+    }
+  }
+  // 레퍼런스 후보 — 이 단위 컷에 나오는 에셋의 대표 뷰
+  const refCandidates = (u: VideoUnit) => {
+    const full = u.shots.map((s) => sequence.shots.find((x) => x.id === s.id)!).filter(Boolean)
+    const tags = new Set(full.flatMap((s) => [...s.characters, ...s.props, s.location].filter((x): x is string => !!x)))
+    return assets
+      .filter((a) => tags.has(a.tag))
+      .flatMap((a) =>
+        ASSET_VIEWS[a.kind]
+          .map((v) => [...(a.views[v] ?? [])].sort((x, y) => y.n - x.n)[0])
+          .filter((v): v is NonNullable<typeof v> => !!v)
+          .slice(0, 2)
+          .map((v) => ({ file: v.file, label: a.tag })),
+      )
+  }
+  const durTotal = units.reduce((n, u) => n + u.durationSec, 0)
+  const withWarn = units.filter((u) => u.warnings.length).length
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 pt-0" data-testid="video-view">
       <section className="flex items-center justify-between rounded-lg border border-line bg-panel p-4">
         <div>
           <div className="text-[14px] font-semibold">최종 영상 — {sequence.seq}</div>
-          <div className="text-[12px] text-muted">샷마다 최종 이미지(없으면 콘티)를 시작 프레임으로 영상을 만듭니다. Kling 3.0 기본, 키프레임 3장 이상이면 Seedance. 생성은 승인 카드를 거칩니다.</div>
+          <div className="text-[12px] text-muted">
+            영상 {units.length}개 · 합계 {durTotal}초 · 화면비 {aspect}
+            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} — 멀티샷 묶음은 Shots·Look 의 [멀티샷]에서. 모델을 비우면 규칙대로 자동.
+          </div>
         </div>
-        <button disabled className="flex shrink-0 items-center gap-2 rounded-md bg-accent px-3 py-1.5 text-[12.5px] font-medium text-white opacity-50" title="다음 단계에서 붙습니다">
-          <Clapperboard size={14} /> 영상 생성 — 곧 지원
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button data-testid="video-estimate" disabled={estBusy || !units.length} onClick={() => void estimate()} className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-[12.5px] hover:bg-panel-2 disabled:opacity-50" title="모델·길이·화면비로 예상 크레딧을 묻는다 (generate cost — 크레딧 0)">
+            <Coins size={14} /> {estBusy ? '확인 중…' : est ? `예상 ${est.total} 크레딧${est.balance != null ? ` · 잔액 ${est.balance}` : ''}` : '예상 크레딧'}
+          </button>
+          <button disabled className="flex items-center gap-2 rounded-md bg-accent px-3 py-1.5 text-[12.5px] font-medium text-white opacity-50" title="영상 생성은 잠시 보류 중입니다 — 설정은 저장돼 그대로 쓰입니다">
+            <Clapperboard size={14} /> 영상 생성 — 보류
+          </button>
+        </div>
       </section>
+      {err && <div className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-[12px] text-red-300">{err}</div>}
       <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-line bg-panel">
-        {!shots.length && <div className="flex h-full items-center justify-center text-[12px] text-muted">샷이 없습니다 — Shots 에서 샷 분해를 먼저 하세요</div>}
-        {shots.map((s) => {
-          const image = currentStageFile(s, 'image')
-          const start = image ?? currentStageFile(s, 'conti')
-          const keys = s.panels.length
-          const status = s.stages.video.status
+        {!units.length && <div className="flex h-full items-center justify-center text-[12px] text-muted">샷이 없습니다 — Shots 에서 샷 분해를 먼저 하세요</div>}
+        {units.map((u) => {
+          const anchor = u.shots[0]
+          const isOpen = open === u.id
+          const gi = u.groupId ? sequence.groups.findIndex((g) => g.id === u.groupId) : -1
+          const e = est?.units.find((x) => x.id === u.id)
+          const sel = u.shots.some((s) => s.no === selectedShot)
+          const caps = VIDEO_MODELS[u.model]
           return (
-            <button
-              key={s.id}
-              data-video-shot={s.no}
-              onClick={() => onSelect(s.no)}
-              className={`flex w-full items-center gap-3 border-b border-line px-3 py-2 text-left text-[12px] ${selectedShot === s.no ? 'bg-accent-soft' : 'hover:bg-panel-2'}`}
-            >
-              <span className="w-12 font-mono">{s.no}</span>
-              <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded border border-line bg-black">
-                {start && <img src={fileUrl(start)} alt="" className="h-full w-full object-cover" draggable={false} />}
-                <span className="absolute inset-x-0 bottom-0 bg-black/60 text-center text-[9.5px] text-white">{image ? '최종 이미지' : start ? '콘티' : '그림 없음'}</span>
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="truncate">{s.actionKo || s.dialogue.map((d) => d.text).join(' / ') || '—'}</div>
-                <div className="text-[11px] text-muted">
-                  {[s.sizeCode, s.cameraMove, keys > 1 ? `키프레임 ${keys}장` : ''].filter(Boolean).join(' · ')}
+            <div key={u.id} data-video-unit={anchor.no} data-format={u.format} className={`border-b border-line ${sel ? 'bg-accent-soft/60' : ''}`}>
+              <button
+                data-video-shot={anchor.no}
+                onClick={() => {
+                  onSelect(anchor.no)
+                  setOpen(isOpen ? null : u.id)
+                }}
+                className="flex w-full items-center gap-3 px-3 py-2 text-left text-[12px] hover:bg-panel-2"
+              >
+                {isOpen ? <ChevronDown size={13} className="text-muted" /> : <ChevronRight size={13} className="text-muted" />}
+                <span className="w-24 font-mono">
+                  {u.shots.length > 1 ? `${anchor.no}–${u.shots[u.shots.length - 1].no}` : anchor.no}
+                  {gi >= 0 && <span className="ml-1 inline-block h-2 w-2 rounded-sm align-middle" style={{ background: GROUP_COLORS[gi % GROUP_COLORS.length] }} />}
+                </span>
+                <div className="flex shrink-0 gap-1">
+                  {u.keyframes.slice(0, 4).map((f, k) => (
+                    <div key={k} className="relative h-12 w-20 overflow-hidden rounded border border-line bg-black">
+                      <img src={fileUrl(f)} alt="" className="h-full w-full object-cover" draggable={false} />
+                      <span className="absolute inset-x-0 bottom-0 bg-black/60 text-center text-[9px] text-white">{k === 0 ? '시작' : k === u.keyframes.length - 1 ? '끝' : `${k + 1}`}</span>
+                    </div>
+                  ))}
+                  {!u.keyframes.length && <div className="flex h-12 w-20 items-center justify-center rounded border border-dashed border-line text-[10px] text-muted">그림 없음</div>}
+                  {u.keyframes.length > 4 && <span className="self-center text-[10.5px] text-muted">+{u.keyframes.length - 4}</span>}
                 </div>
-              </div>
-              <span className="w-20 text-[11px] text-muted">{STATUS_LABEL[status] ?? status}</span>
-              <div className="flex h-14 w-24 shrink-0 items-center justify-center rounded border border-dashed border-line text-muted">
-                <Film size={16} />
-              </div>
-            </button>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate">
+                    <span className="mr-1.5 rounded bg-panel-2 px-1 text-[10.5px]">{FORMAT_LABEL[u.format]}</span>
+                    {anchor.actionKo || anchor.dialogue.map((d) => d.text).join(' / ') || '—'}
+                  </div>
+                  <div className="text-[11px] text-muted">
+                    {caps.label}
+                    {u.autoReason ? ` (자동: ${u.autoReason})` : ''} · {u.durationSec}초 · 소리 {u.plan.sound ? '켬' : '끔'}
+                    {u.plan.refs.length ? ` · 레퍼런스 ${u.plan.refs.length}` : ''}
+                  </div>
+                </div>
+                {u.warnings.length > 0 && <AlertTriangle size={14} className="shrink-0 text-amber-400" />}
+                <span className="w-24 text-right text-[11px] text-muted">{e ? (e.error ? '견적 실패' : `≈ ${e.credits} 크레딧`) : ''}</span>
+                <span className="w-16 text-right text-[11px] text-muted">{STATUS_LABEL[anchor.stages.video.status] ?? anchor.stages.video.status}</span>
+                <div className="flex h-12 w-20 shrink-0 items-center justify-center rounded border border-dashed border-line text-muted">
+                  <Film size={15} />
+                </div>
+              </button>
+              {isOpen && (
+                <div data-testid="video-unit-detail" className="grid grid-cols-[96px_1fr] items-start gap-x-3 gap-y-2 px-10 pb-3 text-[12px]">
+                  <span className="pt-1 text-muted">모델</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button data-video-model="auto" onClick={() => set(u, { model: null })} className={`rounded-md border px-2 py-0.5 ${!u.plan.model ? 'border-accent bg-accent/15' : 'border-line text-muted hover:text-ink'}`}>
+                      자동
+                    </button>
+                    {(Object.keys(VIDEO_MODELS) as VideoModel[]).map((m) => (
+                      <button key={m} data-video-model={m} onClick={() => set(u, { model: m })} className={`rounded-md border px-2 py-0.5 ${u.plan.model === m ? 'border-accent bg-accent/15' : 'border-line text-muted hover:text-ink'}`}>
+                        {VIDEO_MODELS[m].label}
+                      </button>
+                    ))}
+                    <span className="text-[11px] text-muted">
+                      {caps.label}: 이미지 {caps.maxImages}장까지 · 레퍼런스 {caps.refs ? '가능' : '없음'} · 최대 {caps.maxRes}
+                    </span>
+                  </div>
+                  <span className="pt-1 text-muted">길이</span>
+                  <div className="flex items-center gap-2">
+                    <input data-testid="video-duration" type="range" min={3} max={15} value={u.durationSec} onChange={(ev) => set(u, { durationSec: Number(ev.target.value) })} />
+                    <span className="w-10">{u.durationSec}초</span>
+                    {u.plan.durationSec != null && (
+                      <button onClick={() => set(u, { durationSec: null })} className="text-[11px] text-muted hover:text-ink">
+                        컷 길이대로
+                      </button>
+                    )}
+                    <label className="ml-3 flex items-center gap-1 text-muted">
+                      <input data-testid="video-sound" type="checkbox" checked={u.plan.sound} onChange={(ev) => set(u, { sound: ev.target.checked })} /> 소리(대사·효과음)
+                    </label>
+                  </div>
+                  <span className="pt-1 text-muted">프레임</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {u.keyframes.map((f, k) => (
+                      <img key={k} src={fileUrl(f)} alt="" title={f} className="h-14 w-24 rounded border border-line object-cover" />
+                    ))}
+                    <span className="text-[11px] text-muted">
+                      시작 = 첫 컷, {u.shots.length > 1 ? '가운데·끝 = 묶음의 다음 컷들' : '끝 프레임은 없음(한 컷)'} — 컷의 최종 이미지가 있으면 그것, 없으면 룩
+                    </span>
+                  </div>
+                  <span className="pt-1 text-muted">레퍼런스</span>
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      {u.plan.refs.map((f) => (
+                        <span key={f} className="relative">
+                          <img src={fileUrl(f)} alt="" title={f} className="h-12 w-12 rounded border border-line object-cover" />
+                          <button onClick={() => set(u, { refs: u.plan.refs.filter((x) => x !== f) })} className="absolute -right-1 -top-1 rounded-full bg-panel p-0.5 text-muted hover:text-ink">
+                            <X size={10} />
+                          </button>
+                        </span>
+                      ))}
+                      {!caps.refs && <span className="text-[11px] text-muted">{caps.label} 는 레퍼런스를 못 씁니다 (넣으면 자동 모드에서 Seedance 로 바뀝니다)</span>}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {refCandidates(u)
+                        .filter((c) => !u.plan.refs.includes(c.file))
+                        .slice(0, 8)
+                        .map((c) => (
+                          <button key={c.file} data-video-ref-add={c.label} onClick={() => set(u, { refs: [...u.plan.refs, c.file] })} title={`${c.label} — 레퍼런스로 넣기`} className="relative opacity-70 hover:opacity-100">
+                            <img src={fileUrl(c.file)} alt="" className="h-10 w-10 rounded border border-dashed border-line object-cover" />
+                            <Plus size={10} className="absolute right-0.5 top-0.5 rounded bg-black/70 text-white" />
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                  <span className="pt-1 text-muted">연출 메모</span>
+                  <textarea
+                    data-testid="video-note"
+                    defaultValue={u.plan.noteKo}
+                    onBlur={(ev) => ev.target.value !== u.plan.noteKo && set(u, { noteKo: ev.target.value })}
+                    placeholder="예: 카메라가 트럭을 따라 오른쪽으로 패닝, 끝에 먼지가 화면을 덮는다"
+                    rows={2}
+                    className="rounded border border-line bg-bg px-2 py-1 outline-none focus:border-accent"
+                  />
+                  <span className="pt-1 text-muted">흐름</span>
+                  <pre data-testid="video-flow" className="whitespace-pre-wrap rounded bg-bg/60 px-2 py-1.5 font-sans text-[11.5px] text-ink/80">
+                    {flowPreview(u).join('\n')}
+                  </pre>
+                  {u.warnings.length > 0 && (
+                    <>
+                      <span className="pt-1 text-amber-400">확인</span>
+                      <ul className="text-[11.5px] text-amber-300">
+                        {u.warnings.map((w) => (
+                          <li key={w}>· {w}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           )
         })}
       </div>

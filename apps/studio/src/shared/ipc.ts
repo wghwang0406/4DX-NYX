@@ -73,6 +73,14 @@ export interface Api {
     updateShot(seq: string, shotId: string, patch: Partial<Shot>): Promise<Sequence>
     /** 버전 기록에서 현재 콘티 버전을 바꾼다 (크레딧 0) */
     setCurrentVersion(seq: string, shotId: string, versionId: string, stage?: 'conti' | 'image'): Promise<Sequence>
+    /** 멀티샷 — 이어지는 2~9컷 묶기 / 묶음 설정 / 풀기 */
+    group(seq: string, shotIds: string[], opts?: { image?: 'each' | 'grid'; video?: 'cuts' | 'multishot' | 'oneTake' }): Promise<void>
+    updateGroup(seq: string, groupId: string, patch: { image?: 'each' | 'grid'; video?: 'cuts' | 'multishot' | 'oneTake' }): Promise<void>
+    ungroup(seq: string, groupId: string): Promise<void>
+    /** 영상 단위 설정 (단위의 첫 컷) — 준 칸만 바뀐다. null 이면 그 칸을 자동으로 되돌린다 */
+    setVideoPlan(seq: string, shotId: string, patch: Record<string, unknown>): Promise<void>
+    /** 영상 단위별 예상 크레딧 (generate cost — 무료). 실패한 단위는 error */
+    videoEstimate(seq: string): Promise<{ units: Array<{ id: string; credits?: number; error?: string }>; total: number; balance?: number }>
     /** 룩(콘티) 그림을 그대로 최종 이미지로 (같은 파일, 크레딧 0). 바꾼 샷 번호 */
     promoteLook(seq: string, shotNos: string[] | 'all', force?: boolean): Promise<string[]>
     /** 패널 주석(화살표·프레임·메모) 교체 — 크레딧 0, 재생성 표시 없음 */

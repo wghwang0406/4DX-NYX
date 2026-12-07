@@ -4,7 +4,7 @@ export { RealHiggsfieldCli, CliError, classifyExit, paramsToArgv, parseJsonOut, 
 export { UploadCache } from './uploads'
 export { downloadTo, imageDims, extFromUrl, type Downloaded, type FetchLike } from './download'
 export { lintPrompt, type LintOptions } from './prompts/lint'
-export { buildContiPrompt, styleLineFor, lookStyleLine, LOOK_STYLE_EN, parseTags, DEFAULT_SKETCH_STYLE, DEFAULT_CINEMATIC_STYLE, type ContiRef, type ContiPromptInput, type BuiltPrompt } from './prompts/conti'
+export { buildContiPrompt, buildGridContiPrompt, styleLineFor, lookStyleLine, LOOK_STYLE_EN, parseTags, DEFAULT_SKETCH_STYLE, DEFAULT_CINEMATIC_STYLE, type ContiRef, type ContiPromptInput, type BuiltPrompt } from './prompts/conti'
 export { charSheetPrompt, charPlatePrompt, locMasterPrompt, locViewPrompt, propPrompt } from './prompts/assets'
 export { surgicalEditPrompt, restylePrompt } from './prompts/edit'
 export { latestView, pickView, pickShotRefs, currentContiVersion } from './refs'

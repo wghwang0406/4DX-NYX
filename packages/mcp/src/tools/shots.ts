@@ -42,6 +42,37 @@ function sortByNo<T extends { no: string }>(shots: T[]): T[] {
 
 export const shotTools = [
   defineTool({
+    name: 'shots_group',
+    description:
+      '이어지는 2~9컷을 멀티샷 하나로 묶는다 (이미 다른 묶음에 있던 컷은 거기서 빠진다). image: each = 컷마다 한 장 / grid = 룩을 한 장(격자)으로 그려 컷별로 자른다. video: cuts = 컷마다 영상 / multishot = 한 영상 안에서 컷이 바뀜 / oneTake = 끊김 없는 한 테이크. 무료.',
+    input: { seq: SeqId, shotNos: z.array(ShotNo).min(2).max(9), image: z.enum(['each', 'grid']).optional(), video: z.enum(['cuts', 'multishot', 'oneTake']).optional() },
+    handler: async ({ seq, shotNos, image, video }, ctx) => {
+      const store = ctx.store
+      const s = requireSequence(ctx, seq)
+      const ids = shotNos.map((no) => {
+        const sh = s.shots.find((x) => x.no === no && !x.deleted)
+        if (!sh) throw new ToolError(`샷 없음: ${seq} ${no}`)
+        return sh.id
+      })
+      const g = await store.groupShots(seq, ids, { ...(image ? { image } : {}), ...(video ? { video } : {}) })
+      return ok({ ok: true, groupId: g.id, shots: shotNos, image: g.image, video: g.video })
+    },
+  }),
+  defineTool({
+    name: 'shots_ungroup',
+    description: '그 컷이 든 멀티샷 묶음을 푼다.',
+    input: { seq: SeqId, shotNo: ShotNo },
+    handler: async ({ seq, shotNo }, ctx) => {
+      const store = ctx.store
+      const s = requireSequence(ctx, seq)
+      const sh = s.shots.find((x) => x.no === shotNo)
+      const g = sh && s.groups.find((x) => x.shotIds.includes(sh.id))
+      if (!g) throw new ToolError(`${seq} ${shotNo} 는 멀티샷 묶음에 없습니다`)
+      await store.ungroup(seq, g.id)
+      return ok({ ok: true })
+    },
+  }),
+  defineTool({
     name: 'shots_list',
     description: '시퀀스의 샷 목록 (삭제된 샷 제외). range "0010-0090" 로 구간, fields 로 키를 고른다. 기본 응답은 panels 를 뺀다.',
     input: { seq: SeqId, range: z.string().regex(/^\d{4}-\d{4}$/).optional(), fields },

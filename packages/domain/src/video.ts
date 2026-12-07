@@ -1,0 +1,120 @@
+// 최종 영상 컨트롤 — 무엇을 한 영상으로 뽑는지(단위), 어떤 모델·길이·프레임으로 갈지.
+// 단위 = 컷 하나, 또는 멀티샷 묶음(영상이 멀티샷·한 테이크일 때). 설정은 단위의 첫 컷 Shot.videoPlan 에 둔다.
+// 모델 규칙(GenVideo): Kling 3.0 기본 / 키프레임 3장+ 이거나 레퍼런스가 있으면 Seedance 2.0 / Kling 은 21:9·레퍼런스 없음·이미지 2장까지.
+import { z } from 'zod'
+import type { Sequence, Shot, ShotGroup } from './schemas'
+
+export const VideoModel = z.enum(['kling3_0', 'seedance_2_0', 'seedance_2_5'])
+export type VideoModel = z.infer<typeof VideoModel>
+
+export const VideoPlan = z.object({
+  /** 비우면 자동 (규칙대로) */
+  model: VideoModel.optional(),
+  durationSec: z.number().min(2).max(15).optional(),
+  sound: z.boolean().default(true),
+  /** 시작·끝 프레임 — 비우면 첫 컷 / 끝 컷의 현재 그림 (최종 이미지 > 룩) */
+  startFile: z.string().optional(),
+  endFile: z.string().optional(),
+  /** 순서 없는 레퍼런스 이미지 (Seedance 만) — 프로젝트 상대경로 */
+  refs: z.array(z.string()).default([]),
+  /** 연출 메모 (한국어) — 영상 프롬프트를 쓸 때 반영 */
+  noteKo: z.string().default(''),
+})
+export type VideoPlan = z.infer<typeof VideoPlan>
+
+export const VIDEO_MODELS: Record<VideoModel, { label: string; aspects: string[]; maxImages: number; refs: boolean; maxRes: string }> = {
+  kling3_0: { label: 'Kling 3.0', aspects: ['16:9', '9:16', '1:1'], maxImages: 2, refs: false, maxRes: '1080p' },
+  seedance_2_0: { label: 'Seedance 2.0', aspects: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], maxImages: 9, refs: true, maxRes: '4k' },
+  seedance_2_5: { label: 'Seedance 2.5', aspects: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], maxImages: 30, refs: true, maxRes: '1080p' },
+}
+
+type ShotLike = Pick<Shot, 'id' | 'no' | 'deleted' | 'durationSec' | 'tc' | 'actionKo' | 'dialogue'> & {
+  videoPlan?: VideoPlan
+  panels: Shot['panels']
+  stages: Pick<Shot['stages'], 'conti' | 'image' | 'video'>
+}
+
+export interface VideoUnit {
+  /** 단위의 첫 컷 id — 설정이 여기에 산다 */
+  id: string
+  shots: ShotLike[]
+  format: 'single' | 'multishot' | 'oneTake'
+  groupId?: string
+  plan: VideoPlan
+  /** 시간 순서 키프레임 (시작, 가운데…, 끝) — 프로젝트 상대경로 */
+  keyframes: string[]
+  durationSec: number
+  model: VideoModel
+  /** 자동으로 정한 모델이면 그 이유 */
+  autoReason?: string
+  warnings: string[]
+}
+
+/** 컷의 지금 그림 — 최종 이미지가 있으면 그것, 없으면 룩(콘티) */
+export function currentFrameFile(s: Pick<ShotLike, 'panels' | 'stages'>): string | undefined {
+  for (const stage of ['image', 'conti'] as const) {
+    const all = s.panels.flatMap((p) => p.versions[stage])
+    const id = s.stages[stage].currentVersionId
+    const v = (id && all.find((x) => x.id === id)) || [...all].sort((a, b) => b.n - a.n)[0]
+    if (v) return v.file
+  }
+  return undefined
+}
+
+const shotSec = (s: ShotLike) => (s.tc ? (s.tc.outMs - s.tc.inMs) / 1000 : (s.durationSec ?? 2.5))
+
+/** 시퀀스 → 영상 단위들 (화면 순서). aspect = 프로젝트 화면비 */
+export function videoUnits(seq: Pick<Sequence, 'shots'> & { groups: ShotGroup[] }, aspect: string): VideoUnit[] {
+  const live = (seq.shots as ShotLike[]).filter((s) => !s.deleted)
+  const units: VideoUnit[] = []
+  const used = new Set<string>()
+  for (const s of live) {
+    if (used.has(s.id)) continue
+    const g = seq.groups.find((x) => x.shotIds.includes(s.id) && x.video !== 'cuts')
+    const shots = g ? g.shotIds.map((id) => live.find((x) => x.id === id)).filter((x): x is ShotLike => !!x) : [s]
+    shots.forEach((x) => used.add(x.id))
+    const anchor = shots[0]
+    const plan = VideoPlan.parse(anchor.videoPlan ?? {})
+    const frames = shots.map(currentFrameFile)
+    const start = plan.startFile ?? frames[0]
+    const end = plan.endFile ?? (shots.length > 1 ? frames[frames.length - 1] : undefined)
+    const middle = shots.length > 2 ? frames.slice(1, -1) : []
+    const keyframes = [start, ...middle, end].filter((x): x is string => !!x)
+    const natural = Math.round(shots.reduce((n, x) => n + shotSec(x), 0))
+    const durationSec = plan.durationSec ?? Math.min(15, Math.max(3, natural))
+    const warnings: string[] = []
+    let model: VideoModel
+    let autoReason: string | undefined
+    if (plan.model) model = plan.model
+    else if (keyframes.length >= 3) {
+      model = 'seedance_2_0'
+      autoReason = `키프레임 ${keyframes.length}장 → Seedance (Kling 은 시작·끝 2장까지)`
+    } else if (plan.refs.length) {
+      model = 'seedance_2_0'
+      autoReason = '레퍼런스 이미지 → Seedance (Kling 은 레퍼런스가 없음)'
+    } else if (!VIDEO_MODELS.kling3_0.aspects.includes(aspect)) {
+      model = 'seedance_2_0'
+      autoReason = `${aspect} → Seedance (Kling 은 이 화면비가 없음)`
+    } else {
+      model = 'kling3_0'
+      autoReason = '기본'
+    }
+    const caps = VIDEO_MODELS[model]
+    if (!start) warnings.push('시작 프레임이 없습니다 — 룩이나 최종 이미지를 먼저 만드세요')
+    if (!caps.aspects.includes(aspect)) warnings.push(`${caps.label} 는 ${aspect} 가 없습니다`)
+    if (keyframes.length + (caps.refs ? plan.refs.length : 0) > caps.maxImages) warnings.push(`${caps.label} 는 이미지 ${caps.maxImages}장까지 — ${model === 'kling3_0' ? '첫·끝 2장만 씁니다' : '넘는 것은 뺍니다'}`)
+    if (!caps.refs && plan.refs.length) warnings.push(`${caps.label} 는 레퍼런스를 못 씁니다 — 레퍼런스는 빠집니다`)
+    const format = !g ? 'single' : g.video === 'oneTake' ? 'oneTake' : 'multishot'
+    units.push({ id: anchor.id, shots, format, groupId: g?.id, plan, keyframes, durationSec, model, autoReason: plan.model ? undefined : autoReason, warnings })
+  }
+  return units
+}
+
+/** 생성 때 넘길 파라미터 (견적·미리보기용 — 이미지는 빼고) */
+export function videoParams(u: Pick<VideoUnit, 'model' | 'durationSec' | 'plan'>, aspect: string): Record<string, string> {
+  const caps = VIDEO_MODELS[u.model]
+  const ar = caps.aspects.includes(aspect) ? aspect : '16:9'
+  if (u.model === 'kling3_0') return { aspect_ratio: ar, duration: String(u.durationSec), mode: 'std', sound: u.plan.sound ? 'on' : 'off' }
+  if (u.model === 'seedance_2_0') return { aspect_ratio: ar, duration: String(u.durationSec), resolution: '1080p', generate_audio: String(u.plan.sound) }
+  return { aspect_ratio: ar, duration: String(u.durationSec), resolution: '1080p', mode: 'omni_reference' }
+}

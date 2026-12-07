@@ -21,6 +21,20 @@ interface LiveThread {
   currentAssistantId: string | null
 }
 
+/** 멀티샷 한 장(격자)을 같은 칸으로 — 칸 사이 흰 여백이 들어가지 않게 가장자리를 조금(1.5%) 깎는다 */
+async function splitGridImage(abs: string, rows: number, cols: number): Promise<Buffer[]> {
+  const img = nativeImage.createFromPath(abs)
+  const { width, height } = img.getSize()
+  if (!width || !height) throw new Error('멀티샷 이미지를 읽지 못했습니다')
+  const cw = Math.floor(width / cols)
+  const ch = Math.floor(height / rows)
+  const ix = Math.round(cw * 0.015)
+  const iy = Math.round(ch * 0.015)
+  const out: Buffer[] = []
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) out.push(img.crop({ x: c * cw + ix, y: r * ch + iy, width: cw - 2 * ix, height: ch - 2 * iy }).toPNG())
+  return out
+}
+
 const SPEND_LABEL: Record<string, string> = { conti_generate: '룩(콘티)', assets_generate: '에셋 시트', image_generate: '최종 이미지', image_edit: '이미지 수정', panel_restyle: '다시 그리기' }
 const spendTarget = (v: SpendRequestView, shotNo?: string) => ({
   nav: v.kind === 'assets_generate' ? 'Assets' : v.kind === 'image_generate' ? 'Images' : 'Conti',
@@ -330,7 +344,7 @@ export class AgentHost {
     }
     // GPT 엔진: 로그인한 Codex 의 image_gen (검증은 CONTI_CODEX_BIN 가짜 바이너리 + CONTI_CODEX_HOME)
     const codex = new RealCodexImage({ bin: process.env.CONTI_CODEX_BIN || undefined, codexHome: process.env.CONTI_CODEX_HOME || undefined })
-    this.jobsvc = new JobService({ store: this.store, cli: this.makeCli(), codex, onEvent: (e) => this.onJobEvent(e) })
+    this.jobsvc = new JobService({ store: this.store, cli: this.makeCli(), codex, onEvent: (e) => this.onJobEvent(e), splitGrid: splitGridImage })
     await this.jobsvc.init().catch((e) => console.error('JobService init 실패', e))
   }
 

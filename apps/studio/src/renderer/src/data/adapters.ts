@@ -69,6 +69,12 @@ export function sequenceToScene(seq: Sequence, projectTitle: string, stage: 'con
         return f ? fileUrl(f) : undefined
       })(),
       status: s.stages[stage].status,
+      group: (() => {
+        const gi = seq.groups.findIndex((g) => g.shotIds.includes(s.id))
+        if (gi < 0) return undefined
+        const g = seq.groups[gi]
+        return { index: gi, pos: g.shotIds.indexOf(s.id), size: g.shotIds.length, image: g.image, video: g.video }
+      })(),
     })
     s.dialogue.forEach((d, i) => {
       const span = tOut - tIn

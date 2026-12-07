@@ -4,7 +4,7 @@ import { readFile, copyFile, mkdir, readdir, stat, writeFile } from 'node:fs/pro
 import { randomUUID } from 'node:crypto'
 import { ProjectStore, MdWatcher, readText, writeAtomic, sha256 } from '@conti/core'
 import { splitScenes, textToLines, seqIdFromSceneNumber, extractPdfLines, type SourceLine } from '@conti/screenplay'
-import { KO_PAIRS, safeName, withKoSync, type KoPairEn } from '@conti/domain'
+import { KO_PAIRS, VideoPlan, safeName, videoParams, videoUnits, withKoSync, type KoPairEn } from '@conti/domain'
 import type { KoToEnItem } from '@conti/genengine'
 import type { AssetPatch, ImportPick, ImportPreview, ImportSourceInfo, StoreChange } from '../shared/ipc'
 import { toolStatuses } from './diag'
@@ -197,6 +197,42 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
   ipcMain.handle('sequence:list', () => requireStore().listSequences())
   ipcMain.handle('sequence:get', (_e, seq: string) => requireStore().getSequence(seq) ?? null)
   ipcMain.handle('sequence:updateShot', (_e, seq: string, shotId: string, patch) => requireStore().updateShot(seq, shotId, patch))
+  ipcMain.handle('sequence:setVideoPlan', async (_e, seq: string, shotId: string, patch: Record<string, unknown>) => {
+    const s = requireStore()
+    const shot = s.getSequence(seq)?.shots.find((x) => x.id === shotId)
+    if (!shot) throw new Error('샷이 없습니다')
+    const next: Record<string, unknown> = { ...(shot.videoPlan ?? {}) }
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null) delete next[k]
+      else next[k] = v
+    }
+    await s.updateShot(seq, shotId, { videoPlan: VideoPlan.parse(next) })
+  })
+  // 영상 단위별 예상 크레딧 — 모델·길이·화면비만으로 묻는다 (이미지 없이, 크레딧 0)
+  ipcMain.handle('sequence:videoEstimate', async (_e, seq: string) => {
+    const s = requireStore()
+    const sq = s.getSequence(seq)
+    if (!sq) throw new Error('시퀀스가 없습니다')
+    const aspect = s.getProject().defaults.aspect
+    const cli = credits.cli()
+    const out: Array<{ id: string; credits?: number; error?: string }> = []
+    const cache = new Map<string, number>()
+    for (const u of videoUnits(sq, aspect)) {
+      const params = videoParams(u, aspect)
+      const key = `${u.model}|${JSON.stringify(params)}`
+      try {
+        if (!cache.has(key)) cache.set(key, (await cli.cost(u.model, params, `${u.shots.map((x) => x.actionKo).join(' ')}`.trim() || 'video shot')).credits)
+        out.push({ id: u.id, credits: cache.get(key) })
+      } catch (e) {
+        out.push({ id: u.id, error: (e as Error).message.split('\n')[0] })
+      }
+    }
+    const total = Math.round(out.reduce((n, x) => n + (x.credits ?? 0), 0) * 100) / 100
+    return { units: out, total, balance: (await credits.get()).credits }
+  })
+  ipcMain.handle('sequence:group', async (_e, seq: string, shotIds: string[], opts) => void (await requireStore().groupShots(seq, shotIds, opts ?? {})))
+  ipcMain.handle('sequence:updateGroup', (_e, seq: string, groupId: string, patch) => requireStore().updateGroup(seq, groupId, patch))
+  ipcMain.handle('sequence:ungroup', (_e, seq: string, groupId: string) => requireStore().ungroup(seq, groupId))
   ipcMain.handle('sequence:promoteLook', (_e, seq: string, shotNos: string[] | 'all', force?: boolean) => requireStore().promoteLookToImage(seq, shotNos, force))
   ipcMain.handle('sequence:setCurrentVersion', (_e, seq: string, shotId: string, versionId: string, stage: 'conti' | 'image' = 'conti') => {
     const s = requireStore()

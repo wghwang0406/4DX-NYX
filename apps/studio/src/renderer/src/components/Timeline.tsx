@@ -23,6 +23,9 @@ const ZOOMS = [1, 1.5, 2, 3, 4, 6, 8, 12, 16]
  * 씬 타임라인 — 컷 / 대사 / 카메라 트랙. 확대(버튼·⌘+휠)하면 가로로 스크롤되고 트랙 이름은 왼쪽에 고정된다.
  * 텍스트 입력이면 컷 오른쪽 끝을 끌어 길이를 바꾼다.
  */
+/** 멀티샷 묶음 띠 색 */
+export const GROUP_COLORS = ['#f59e0b', '#22c55e', '#ec4899', '#06b6d4', '#a855f7', '#ef4444']
+
 export default function Timeline({ scene, playhead, onSeek, selectedShot, onSelect, onDurationChange, playing, onPlayPause }: Props) {
   const trackRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -229,6 +232,14 @@ export default function Timeline({ scene, playhead, onSeek, selectedShot, onSele
                     title={`${s.no}${s.size ? ` · ${s.size}` : ''} · ${(s.tOut - s.tIn).toFixed(1)}s${s.review ? ` · ${s.review.label}` : ''}${s.stale ? ' · 재생성 필요' : ''}\n${s.caption}`}
                   >
                     {s.image ? <img src={s.image} alt="" className="absolute inset-0 h-full w-full object-cover opacity-90" draggable={false} /> : <div className="sketch absolute inset-0" />}
+                    {s.group && (
+                      <div
+                        data-group={s.group.index}
+                        className="absolute inset-x-0 top-0 h-1"
+                        style={{ background: GROUP_COLORS[s.group.index % GROUP_COLORS.length] }}
+                        title={`멀티샷 ${s.group.pos + 1}/${s.group.size}`}
+                      />
+                    )}
                     {w >= 34 && <div className="absolute left-1 top-1 rounded bg-black/60 px-1 font-mono text-[10px] text-white">{s.no}</div>}
                     {s.review &&
                       (w >= 110 ? (

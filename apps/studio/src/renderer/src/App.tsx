@@ -22,6 +22,7 @@ import VideoView from './views/VideoView'
 import NotifyBell from './components/NotifyBell'
 import LookSettings, { lookSummary } from './components/LookSettings'
 import ShotEditModal from './components/ShotEditModal'
+import GroupControls from './components/GroupControls'
 import Onboarding from './views/Onboarding'
 import type { UpdateInfo } from '../../shared/app-ipc'
 import { ProjectProvider, useProject } from './state/project'
@@ -237,7 +238,10 @@ function Shell() {
     nav === 'Shots' && sequence ? (
       // Shots = 콘티 확인: 목록(고른 행 아래 묘사 전체) + 고른 샷의 콘티 크게
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3 p-3 pt-0">
-        <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
+        <div className="flex min-h-0 flex-col gap-2">
+          {selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
+          <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
+        </div>
         <ShotPreview sequence={sequence} selectedShot={selectedShot} stage="conti" />
       </div>
     ) : nav === 'Images' && sequence ? (
@@ -259,6 +263,7 @@ function Shell() {
         ) : (
           <div className="flex min-h-0 flex-col gap-2">
           {project && <LookSettings variant="compact" />}
+          {sequence && selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
           <div className="grid min-h-0 flex-1 grid-cols-2 gap-3">
             <div className="flex min-h-0 flex-col gap-1.5">
               {scene?.video && (

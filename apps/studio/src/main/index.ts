@@ -84,6 +84,7 @@ function createWindow(): BrowserWindow {
     if (process.env.CONTI_VIEW) query.view = process.env.CONTI_VIEW // 캡처용: 에셋 이미지 크게 보기 (@태그:뷰)
     if (process.env.CONTI_E2E_ASSET_SEQS || process.env.CONTI_E2E_REVIEW) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_LOOK) Object.assign(query, { nav: 'Sources' })
+    if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Shots' })
     if (process.env.CONTI_E2E_ASSET_EDIT) Object.assign(query, { nav: 'Assets' }) // 에셋 화면 (카드는 접힌 채로 시작)
     if (process.env.CONTI_VIDEO_UI) query.video = '1'
     if (process.env.CONTI_SETTINGS) query.settings = process.env.CONTI_SETTINGS
@@ -258,6 +259,83 @@ function createWindow(): BrowserWindow {
           await until(`(document.querySelector('[data-testid=name-text]')?.textContent ?? '') === '해수(형사)'`, 4000)
           r.name = await text('[data-testid=name-text]')
           await snap('asset_saved')
+        } catch (e) {
+          r.error = String((e as Error).stack ?? e)
+        }
+        await writeFile(out, JSON.stringify(r, null, 2))
+        app.quit()
+      }, 2500)
+    })
+  } else if (process.env.CONTI_E2E_MULTI) {
+    // 멀티샷: Shots 에서 0020+0030+0040 묶기 → 이미지 한 장·영상 멀티샷 → (가짜 CLI) 룩 생성 = 격자 1장 → 컷별 3버전 → Video 단위·자동 모델·경고·예상 크레딧
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-multi.json'
+        const shots = process.env.CONTI_E2E_SHOTDIR
+        const js = (c: string) => win.webContents.executeJavaScript(c)
+        const wait = (ms: number) => new Promise((res) => setTimeout(res, ms))
+        const until = async (cond: string, ms: number) => {
+          for (let t = 0; t < ms; t += 200) {
+            if (await js(cond)) return true
+            await wait(200)
+          }
+          return false
+        }
+        const snap = async (name: string) => shots && writeFile(join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG())
+        const click = (sel: string) => js(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b) return false; b.click(); return true })()`)
+        const { readFile, readdir } = await import('node:fs/promises')
+        const root = () => ipcHandle!.currentRoot()!
+        const s41 = async () => JSON.parse(await readFile(join(root(), '.conti/episodes/EP01/sequences/S41.json'), 'utf8'))
+        const r: Record<string, unknown> = {}
+        try {
+          await js(`[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
+          await until(`!!document.querySelector('[data-shot-row="0020"]')`, 6000)
+          await click('[data-shot-row="0020"]')
+          await until(`!!document.querySelector('[data-testid=group-with-next]')`, 3000)
+          r.debug = await js(`({ hasCtl: !!document.querySelector('[data-testid=group-controls]'), shotBtns: document.querySelectorAll('button[data-shot]').length, header: document.querySelector('header')?.textContent.slice(0, 50) })`)
+          await snap('multi-0')
+          await click('[data-testid=group-with-next]')
+          await until(`!!document.querySelector('[data-testid=group-add-next]')`, 3000)
+          await click('[data-testid=group-add-next]')
+          await wait(500)
+          await click('[data-group-image="grid"]')
+          await wait(400)
+          await click('[data-group-video="multishot"]')
+          await wait(600)
+          r.controls = await js(`document.querySelector('[data-testid=group-controls]')?.textContent.slice(0, 120)`)
+          r.stripes = await js(`[...document.querySelectorAll('[data-shot-row] td:first-child')].filter(td => td.style.boxShadow).length`)
+          await snap('multi-shots')
+          const sq = await s41()
+          r.groups = (sq.groups ?? []).map((g: { shotIds: string[]; image: string; video: string }) => ({ shots: g.shotIds.map((id: string) => sq.shots.find((x: { id: string; no: string }) => x.id === id)?.no), image: g.image, video: g.video }))
+          // 가짜 CLI 로 룩 생성 — 묶음은 격자 한 장
+          const h = ipcHandle!.agentHost()!
+          const req = await h.requestSpend('conti_generate', { seq: 'S41', shots: ['0020', '0030', '0040'], style: 'sketch' })
+          const pv = await h.spendPreview(req.requestId)
+          r.preview = { count: pv.count, notes: pv.notes }
+          await h.spendDecide(req.requestId, 'approved')
+          for (let i = 0; i < 150 && !['done', 'failed'].includes(h.spendList().find((x) => x.requestId === req.requestId)?.status ?? ''); i++) await wait(300)
+          r.request = h.spendList().find((x) => x.requestId === req.requestId)?.status
+          r.jobs = h.jobs(req.requestId).map((j) => `${j.status}${j.error ? ':' + j.error : ''}`)
+          const after = await s41()
+          r.versions = ['0020', '0030', '0040'].map((no) => after.shots.find((x: { no: string }) => x.no === no)?.panels[0]?.versions.conti.slice(-1)[0]?.file)
+          r.gridFiles = await readdir(join(root(), 'EP01/Conti/S41/_grid')).catch(() => [])
+          // Video 탭
+          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Video')?.click()`)
+          await until(`!!document.querySelector('[data-testid=video-view]')`, 4000)
+          await wait(600)
+          r.units = await js(`[...document.querySelectorAll('[data-video-unit]')].slice(0, 4).map(e => e.dataset.videoUnit + ':' + e.dataset.format + ':' + e.querySelector('.text-muted')?.textContent.slice(0, 60))`)
+          await click('[data-video-shot="0020"]')
+          await until(`!!document.querySelector('[data-testid=video-unit-detail]')`, 3000)
+          r.flow = await js(`document.querySelector('[data-testid=video-flow]')?.textContent`)
+          await click('[data-video-model="kling3_0"]')
+          await wait(700)
+          r.klingWarn = await js(`document.querySelector('[data-testid=video-unit-detail]')?.textContent.includes('첫·끝 2장만')`)
+          await click('[data-video-model="auto"]')
+          await wait(500)
+          await click('[data-testid=video-estimate]')
+          await until(`document.querySelector('[data-testid=video-estimate]')?.textContent.includes('예상 ') && !document.querySelector('[data-testid=video-estimate]')?.textContent.includes('확인 중')`, 15000)
+          r.estimate = await js(`document.querySelector('[data-testid=video-estimate]')?.textContent`)
+          await snap('multi-video')
         } catch (e) {
           r.error = String((e as Error).stack ?? e)
         }

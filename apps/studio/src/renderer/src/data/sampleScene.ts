@@ -16,6 +16,8 @@ export interface Shot {
   stale?: boolean // 재생성 필요
   image?: string // 현재 콘티 이미지 (conti-file:// URL)
   status?: string // stages.conti.status
+  /** 멀티샷 묶음 — 같은 묶음 컷은 타임라인 위에 같은 색 띠 */
+  group?: { index: number; pos: number; size: number; image: 'each' | 'grid'; video: 'cuts' | 'multishot' | 'oneTake' }
 }
 
 export interface DialogueLine {

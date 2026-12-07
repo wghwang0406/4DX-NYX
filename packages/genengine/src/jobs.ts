@@ -2,7 +2,7 @@
 // 디스크 기록(queued) → 업로드(캐시) → `generate create --json`(wait 없이) → 원격 id 즉시 기록 → 폴링 → 다운로드 → 버전 기록.
 // 재시작하면 .conti/jobs/*.json 을 읽어 이어 간다 (유료 작업 유실 없음). 유료 작업은 자동 재시도하지 않는다.
 import { randomUUID } from 'node:crypto'
-import { copyFile, mkdir, readdir, readFile, rename, stat } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { absPath, sha256, writeAtomic, type ProjectStore } from '@conti/core'
@@ -56,6 +56,8 @@ export interface JobServiceOptions {
   onEvent?: (e: JobEvent) => void
   /** 하루 장수 상한 (기본 project.defaults.dailyCap) */
   dailyCap?: number
+  /** 멀티샷 한 장(격자) 을 같은 칸으로 자른다 — rows×cols 개, 왼쪽 위부터. 앱(Electron)이 넣는다 */
+  splitGrid?: (absFile: string, rows: number, cols: number) => Promise<Buffer[]>
   /** GPT(Codex) 엔진 — 없으면 codex 작업은 실패로 끝난다 */
   codex?: CodexImageRunner
   /** codex 엔진 동시 실행 (구독 한도 보호, 기본 2) */
@@ -367,6 +369,7 @@ export class JobService {
   }
 
   private async finalize(j: JobRecord, rel: string, n: number, img: { sha256: string; w?: number; h?: number }) {
+    if (j.target.type === 'shot' && j.target.grid) return this.finalizeGrid(j, rel)
     const version = Version.parse({
       id: randomUUID(),
       n,
@@ -382,6 +385,30 @@ export class JobService {
     })
     await this.applyVersion(j, version)
     await this.set(j, 'done', { outFile: rel, versionId: version.id })
+  }
+
+  /** 멀티샷 한 장 → 같은 칸으로 잘라 묶음의 컷마다 새 버전 ({SEQ}_{SHOT}_v{N}.png). 원본 격자는 _grid/ 에 남는다 */
+  private async finalizeGrid(j: JobRecord, gridRel: string) {
+    const t = j.target as Extract<JobTarget, { type: 'shot' }>
+    const g = t.grid!
+    if (!this.o.splitGrid) throw new Error('멀티샷 한 장을 컷으로 자를 수 없습니다 (앱에서만 됩니다)')
+    const cells = await this.o.splitGrid(absPath(this.root, gridRel), g.rows, g.cols)
+    let first: string | undefined
+    for (let k = 0; k < g.shotIds.length; k++) {
+      const buf = cells[k]
+      if (!buf) break
+      const one = { ...j, target: { ...t, shotId: g.shotIds[k], shotNo: g.shotNos[k], grid: undefined } } as JobRecord
+      const { rel, n } = await this.targetFile(one, 'cell.png')
+      const abs = absPath(this.root, rel)
+      await mkdir(dirname(abs), { recursive: true })
+      await writeFile(`${abs}.part`, buf)
+      await rename(`${abs}.part`, abs)
+      const dims = imageDims(buf)
+      const version = Version.parse({ id: randomUUID(), n, stage: 'conti', file: rel, sha256: sha256(buf), w: dims?.w, h: dims?.h, source: j.source, parentId: j.parentVersionId, jobId: j.id, createdAt: Date.now() })
+      await this.applyVersion(one, version)
+      first ??= version.id
+    }
+    await this.set(j, 'done', { outFile: gridRel, versionId: first })
   }
 
   // ── GPT(Codex) 엔진 ─────────────────────────────────────────────────────
@@ -423,6 +450,13 @@ export class JobService {
   // ── 파일명·버전 ─────────────────────────────────────────────────────────
   private async targetFile(j: JobRecord, url: string): Promise<{ rel: string; n: number }> {
     const ext = extOf(url)
+    if (j.target.type === 'shot' && j.target.grid) {
+      const t = j.target
+      const dir = `${PROJECT_DIRS.conti(t.ep, t.seq)}/_grid`
+      const name = (v: number) => `${t.seq}_${t.shotNo}-${t.grid!.shotNos[t.grid!.shotNos.length - 1]}_grid_v${v}.${ext}`
+      const n = await nextFree(absPath(this.root, dir), 1, name)
+      return { rel: `${dir}/${name(n)}`, n }
+    }
     if (j.target.type === 'shot') {
       const t = j.target
       const stage = t.stage === 'image' ? 'image' : 'conti'

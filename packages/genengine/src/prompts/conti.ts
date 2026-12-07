@@ -50,6 +50,8 @@ export interface ContiPromptInput {
   refs: ContiRef[]
   /** 앞에 다른 레퍼런스(예: 콘티 프레임)가 먼저 붙으면 그 수만큼 번호를 민다 */
   refOffset?: number
+  /** 멀티샷 격자의 한 칸 — 스타일·마무리 줄 없이 이 컷의 내용만 */
+  bodyOnly?: boolean
   /** 스타일 줄을 바꾼다 (이미지 단계 = 프로젝트 최종 룩) */
   styleLine?: string
   /** 맨 앞에 붙일 지시 (이미지 단계 = 콘티 프레임을 구도 가이드로) */
@@ -78,7 +80,7 @@ export function buildContiPrompt(i: ContiPromptInput): BuiltPrompt {
   const lines: string[] = []
 
   if (i.leadLine) lines.push(sentence(i.leadLine))
-  lines.push(sentence(clean(i.styleLine) || styleLineFor(i.project, i.style)))
+  if (!i.bodyOnly) lines.push(sentence(clean(i.styleLine) || styleLineFor(i.project, i.style)))
 
   const size = clean(s.shotSizeEn) || (i.shot.sizeCode ? SIZE_EN[i.shot.sizeCode] : 'medium shot')
   const angle = clean(s.angleEn) || clean(i.shot.angle) || 'eye level'
@@ -120,6 +122,10 @@ export function buildContiPrompt(i: ContiPromptInput): BuiltPrompt {
   const counts = clean(s.countsEn) || (people ? `exactly ${people === 1 ? 'one person' : `${people} people`} in frame` : 'empty frame with the space itself as the subject')
   lines.push(sentence(counts.charAt(0).toUpperCase() + counts.slice(1)))
 
+  if (i.bodyOnly) {
+    const text = lines.filter(Boolean).join(' ')
+    return { text, warnings: lintPrompt(text) }
+  }
   if (i.style === 'cinematic') {
     const light = clean(s.lightingEn) || 'cinematic lighting with a named key direction and soft falloff'
     lines.push(sentence(light.charAt(0).toUpperCase() + light.slice(1)))
@@ -131,6 +137,26 @@ export function buildContiPrompt(i: ContiPromptInput): BuiltPrompt {
   }
 
   const text = lines.filter(Boolean).join('\n')
+  return { text, warnings: lintPrompt(text) }
+}
+
+/**
+ * 멀티샷 한 장 — 같은 장면의 컷 N개를 R×C 격자 한 장에 (행=열 이라 칸 비율 = 화면비). 앱이 받아서 같은 칸으로 잘라 컷별 버전으로 만든다.
+ * 레퍼런스 번호는 묶음 전체에서 한 번 매긴 refs 를 모든 칸이 같이 쓴다.
+ */
+export function buildGridContiPrompt(i: Omit<ContiPromptInput, 'shot' | 'bodyOnly'> & { shots: Shot[]; rows: number; cols: number }): BuiltPrompt {
+  const cells = i.rows * i.cols
+  const lines: string[] = [sentence(clean(i.styleLine) || styleLineFor(i.project, i.style))]
+  lines.push(
+    `One image laid out as a ${i.rows} by ${i.cols} grid of ${cells} equal panels separated by thin plain white gutters, read left to right, top to bottom. Each panel is a separate camera shot of the same scene with the same characters, wardrobe, props and location, and each panel has the same proportions as the whole image.`,
+  )
+  i.shots.forEach((shot, k) => {
+    const body = buildContiPrompt({ ...i, shot, bodyOnly: true }).text
+    lines.push(`Panel ${k + 1}: ${body}`)
+  })
+  for (let k = i.shots.length; k < cells; k++) lines.push(`Panel ${k + 1}: plain white empty panel.`)
+  lines.push(i.style === 'cinematic' ? 'Clean plates with unmarked surfaces; no panel numbers or captions.' : 'Rough and fast storyboard sketches; no panel numbers or captions.')
+  const text = lines.join('\n')
   return { text, warnings: lintPrompt(text) }
 }
 

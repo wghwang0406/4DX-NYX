@@ -2,6 +2,7 @@ import { Fragment, useState } from 'react'
 import { Images, RefreshCw, Brush, Sparkles } from 'lucide-react'
 import type { Sequence, Shot, ShotSize } from '@conti/domain'
 import { useProject } from '../state/project'
+import { GROUP_COLORS } from './Timeline'
 
 const SIZES: ShotSize[] = ['EWS', 'WS', 'MWS', 'MS', 'MCU', 'CU', 'ECU', 'POV', 'INSERT', 'OTS']
 const STATUS: Record<string, { icon: string; label: string }> = {
@@ -44,6 +45,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
   // 이미지 탭: 콘티가 있고 이미지가 없거나 재생성 필요한 컷만
   const withConti = shots.filter((s) => !!s.stages.conti.currentVersionId)
   const imageNeeds = withConti.filter((s) => ['none', 'stale', 'failed'].includes(s.stages.image.status))
+  const groupOf = (id: string) => sequence.groups.findIndex((g) => g.shotIds.includes(id))
   // 룩을 그대로 최종으로 — 룩(콘티)은 있는데 최종 이미지가 아직 없는 컷
   const promotable = withConti.filter((s) => !s.stages.image.currentVersionId)
 
@@ -70,7 +72,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
   }
 
   return (
-    <section className="flex min-h-0 flex-col rounded-lg border border-line bg-panel">
+    <section className="flex min-h-0 flex-1 flex-col rounded-lg border border-line bg-panel">
       <div className="flex h-9 shrink-0 items-center justify-between px-3 text-[12.5px] font-medium">
         <span className="flex items-center gap-2">
           <span>
@@ -173,7 +175,9 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
               return (
                 <Fragment key={s.id}>
                 <tr data-shot-row={s.no} onClick={() => onSelect(s.no)} className={`cursor-pointer border-t border-line/60 ${open ? 'bg-accent-soft' : 'hover:bg-panel-2'}`}>
-                  <td className="px-3 py-1.5 font-mono">{s.no}</td>
+                  <td className="px-3 py-1.5 font-mono" style={groupOf(s.id) >= 0 ? { boxShadow: `inset 3px 0 0 ${GROUP_COLORS[groupOf(s.id) % GROUP_COLORS.length]}` } : undefined} title={groupOf(s.id) >= 0 ? '멀티샷 묶음' : undefined}>
+                    {s.no}
+                  </td>
                   <td className="px-2 py-1.5">
                     <select
                       value={s.sizeCode ?? ''}

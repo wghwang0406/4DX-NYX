@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { readFileSync, readdirSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -322,6 +323,42 @@ describe('JobService (fake CLI, zero credits)', () => {
     await svc.init()
     return { root, store, cli, svc, events, fakeDir }
   }
+
+  it('multi-shot grid: one job for the group, split into a version per shot (pilot follow-up skips the group)', async () => {
+    const cellsFor: number[] = []
+    const { root, store, svc } = await setup('grid', {}, {
+      splitGrid: async (_abs, rows, cols) => {
+        cellsFor.push(rows * cols)
+        return Array.from({ length: rows * cols }, () => Buffer.from(readFileSync(join(root, 'EP01/Conti/S41/_grid', readdirSync(join(root, 'EP01/Conti/S41/_grid'))[0]))))
+      },
+    })
+    const seq = store.getSequence('S41')!
+    const live = seq.shots.filter((s) => !s.deleted)
+    await store.groupShots('S41', [live[1].id, live[2].id], { image: 'grid' })
+    await expect(store.groupShots('S41', [live[0].id, live[2].id])).rejects.toThrow('이어지는')
+    const r = await planRequest({ store, models }, 'conti_generate', { seq: 'S41', shots: [live[0].no, live[1].no, live[2].no], style: 'sketch' }, 'approved')
+    expect(r.plans).toHaveLength(2) // 0010 한 장 + 묶음 한 장
+    const grid = r.plans.find((p) => p.target.type === 'shot' && p.target.grid)!
+    expect(grid.prompt).toMatch(/2 by 2 grid of 4 equal panels/)
+    expect(grid.prompt).toMatch(/Panel 2: /)
+    expect(grid.prompt).toMatch(/Panel 4: plain white empty panel/)
+    expect(r.notes.join()).toMatch(/멀티샷/)
+    await svc.submit('req-g', r.plans)
+    const w = await svc.waitRequest('req-g', 15_000)
+    expect(w.jobs.map((j) => `${j.status}${j.error ? ':' + j.error : ''}`)).toEqual(['done', 'done'])
+    expect(cellsFor).toEqual([4])
+    const after = store.getSequence('S41')!.shots
+    for (const no of [live[1].no, live[2].no]) {
+      const sh = after.find((s) => s.no === no)!
+      expect(sh.panels[0].versions.conti[0].file).toBe(`EP01/Conti/S41/S41_${no}_v1.png`)
+      expect(sh.stages.conti.status).toBe('review')
+    }
+    expect(readdirSync(join(root, 'EP01/Conti/S41/_grid'))[0]).toMatch(new RegExp(`^S41_${live[1].no}-${live[2].no}_grid_v1\\.png$`))
+    // 파일럿: 묶음 컷이 첫 장이면 후속에서 묶음 컷은 빠진다
+    const p = await planRequest({ store, models }, 'conti_generate', { seq: 'S41', shots: [live[1].no, live[2].no, live[3].no], style: 'sketch' }, 'pilot')
+    expect(p.plans).toHaveLength(1)
+    expect(p.rest).toMatchObject({ count: 1, args: { shots: [live[3].no] } })
+  })
 
   it('conti: approve → upload(cached) → create → poll → download → version + stage review + inputHash', async () => {
     const { root, store, svc, events, fakeDir } = await setup('jobs')

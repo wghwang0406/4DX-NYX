@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { VideoPlan } from './video'
 
 // ── 공통 ───────────────────────────────────────────────────────────────────
 
@@ -130,10 +131,25 @@ export const Shot = z.object({
     })
     .default({ conti: { status: 'none' }, image: { status: 'none' }, video: { status: 'none' } }),
   deleted: z.boolean().optional(),
+  /** 영상 설정 (영상 단위의 첫 컷에만) — video.ts */
+  videoPlan: VideoPlan.optional(),
 })
 export type Shot = z.infer<typeof Shot>
 
 // ── 시퀀스 ─────────────────────────────────────────────────────────────────
+
+/**
+ * 멀티샷 묶음 — 이어지는 컷 여러 개를 한 덩어리로.
+ * image: each = 컷마다 한 장 / grid = 한 장에 여러 컷(격자)으로 뽑아 컷별로 자른다.
+ * video: cuts = 컷마다 영상 / multishot = 한 영상 안에서 컷이 바뀜 / oneTake = 끊김 없는 한 테이크.
+ */
+export const ShotGroup = z.object({
+  id: z.string(),
+  shotIds: z.array(z.string()).min(2).max(9),
+  image: z.enum(['each', 'grid']).default('each'),
+  video: z.enum(['cuts', 'multishot', 'oneTake']).default('multishot'),
+})
+export type ShotGroup = z.infer<typeof ShotGroup>
 
 export const Sequence = z.object({
   schemaVersion: z.literal(1).default(1),
@@ -163,8 +179,16 @@ export const Sequence = z.object({
     })
     .default({ status: 'none' }),
   shots: z.array(Shot).default([]),
+  /** 멀티샷 묶음 (ShotGroup) */
+  groups: z.array(ShotGroup).default([]),
 })
 export type Sequence = z.infer<typeof Sequence>
+
+/** 묶음 격자 — 행=열 이라 칸 하나의 비율이 전체 화면비와 같다 (2~4컷 2×2, 5~9컷 3×3) */
+export function gridShape(n: number): { rows: number; cols: number } {
+  const k = n <= 1 ? 1 : n <= 4 ? 2 : 3
+  return { rows: k, cols: k }
+}
 
 // ── 에셋 ───────────────────────────────────────────────────────────────────
 
