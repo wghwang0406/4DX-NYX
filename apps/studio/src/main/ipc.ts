@@ -493,6 +493,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
     }
   })
   ipcMain.handle('assets:history', (_e, ep: string, id: string) => requireStore().assetHistory(ep, id))
+  ipcMain.handle('assets:editImage', async (_e, ep: string, id: string, view: string, versionId: string | undefined, textKo: string) => {
+    if (!textKo.trim()) throw new Error('바꿀 내용을 써 주세요')
+    const h = requireHost()
+    const instructionEn = await h.editToEn(textKo)
+    const r = await h.requestSpend('image_edit', { ep, assetId: id, view, versionId, instructionEn, instructionKo: textKo.trim() })
+    return { requestId: r.requestId, instructionEn }
+  })
   // 확인 질문 — OK / 선택지(바로 적용) / 직접 답(AI 가 반영)
   ipcMain.handle('review:list', () => requireStore().listReview())
   ipcMain.handle('review:resolve', async (_e, id: string, choice: { ok: true } | { option: number } | { text: string }) => {
@@ -523,6 +530,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
   ipcMain.handle('agent:requestSpend', (_e, kind, args) => requireHost().requestSpend(kind, args))
   ipcMain.handle('agent:jobs', (_e, requestId) => requireHost().jobs(requestId))
   ipcMain.handle('agent:jobResubmit', (_e, id: string) => requireHost().jobResubmit(id))
+  ipcMain.handle('agent:jobCancel', (_e, id: string) => requireHost().jobCancel(id))
+  ipcMain.handle('agent:spendCancel', (_e, id: string) => requireHost().spendCancel(id))
   ipcMain.handle('agent:runTask', (_e, task, seq) => requireHost().runTask(task, seq))
 
   return {

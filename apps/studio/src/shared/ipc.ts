@@ -100,6 +100,8 @@ export interface Api {
     koToEn(ep: string, id: string, items: Array<{ field: KoPairEn; ko: string; en: string }>): Promise<Array<{ field: KoPairEn; en: string; changesKo: string[] }>>
     /** 한·영 자동 맞춤 (번역 / 한글대로 영문 / 예전 칸 합치기). force = 그 칸을 영문 기준으로 다시 옮김. 영문이 바뀐 칸만 changes */
     reconcileKo(ep: string, ids: string[], force?: KoPairEn[]): Promise<{ changes: KoChange[]; translated: number }>
+    /** 이미지 투 이미지 — 그 뷰의 (고른) 버전에서 한국어로 쓴 것만 바꾼 새 버전. 승인 카드가 뜬다 */
+    editImage(ep: string, id: string, view: string, versionId: string | undefined, textKo: string): Promise<{ requestId: string; instructionEn: string }>
     /** 수정 히스토리 (최신이 앞) */
     history(ep: string, id: string): Promise<AssetHistoryEntry[]>
     /** 글을 그 항목 시점으로 되돌린다 */

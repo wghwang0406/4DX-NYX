@@ -27,6 +27,8 @@ export interface CodexImageRequest {
   cwd: string
   /** thread id 를 받자마자 알려준다 — 작업 기록에 남겨 재시작 때 회수 */
   onThread?: (threadId: string) => void
+  /** 중단 — codex 프로세스를 끈다 */
+  signal?: AbortSignal
 }
 
 export interface CodexImageRunner {
@@ -150,6 +152,10 @@ export class RealCodexImage implements CodexImageRunner {
         clearTimeout(timer)
         fn()
       }
+      r.signal?.addEventListener('abort', () => {
+        child.kill('SIGINT')
+        finish(() => reject(new CodexImageError('중단함', 'crash', threadId || undefined)))
+      })
       const timer = setTimeout(() => {
         child.kill('SIGINT')
         finish(() => reject(new CodexImageError(`${KOREAN.timeout} (${Math.round(this.timeoutMs / 60000)}분)`, 'timeout', threadId || undefined)))

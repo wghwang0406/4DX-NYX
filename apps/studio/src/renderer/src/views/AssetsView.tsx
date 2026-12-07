@@ -8,6 +8,8 @@ import AssetKoView from '../components/AssetKoView'
 import AssetHistory from '../components/AssetHistory'
 import AssetImport, { AssetCopyForm } from '../components/AssetImport'
 import ReviewPanel from '../components/ReviewPanel'
+import EngineSwitch from '../components/EngineSwitch'
+import SceneSend from '../components/SceneSend'
 import type { KoChange } from '../../../shared/ipc'
 
 const KIND_LABEL = { char: '등장체', loc: '배경', prop: '소품' } as const
@@ -162,6 +164,7 @@ export default function AssetsView() {
           <div className="text-[12px] text-muted">시나리오에서 등장체·배경·소품을 뽑아 사전을 만들고, 승인하면 시트·뷰 이미지를 생성합니다. 콘티는 이 시트를 레퍼런스로 그립니다.</div>
         </div>
         <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+          <EngineSwitch compact />
           <button
             data-testid="assets-import"
             disabled={!scoped}
@@ -316,12 +319,12 @@ export default function AssetsView() {
                         >
                           <History size={11} /> 히스토리
                         </button>
-                        {scoped && (
+                        {epSeqs.length > 0 && (
                           <button
                             data-testid="card-copy"
                             onClick={() => togglePanel(a.id, 'copy')}
                             className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] ${panel[a.id] === 'copy' ? 'border-accent text-ink' : 'border-line text-muted hover:text-ink'}`}
-                            title={`${scoped} 에서 조금 다르게 쓸 새 에셋(_B)을 만든다`}
+                            title="조금 다르게 쓸 새 에셋(_B)을 만들어 고른 씬으로 보낸다"
                           >
                             <Copy size={11} /> 복제해서 변형
                           </button>
@@ -337,6 +340,7 @@ export default function AssetsView() {
                             <Unlink size={11} /> 이 씬에서 빼기
                           </button>
                         )}
+                        <SceneSend asset={a} ep={ep} from={scoped} inSeqs={seqsOf.get(a.id) ?? []} sequences={epSeqs} onDone={setNotice} />
                       </span>
                       <span className="flex shrink-0 gap-1.5">
                         <button onClick={() => void generate([a.id])} className="rounded border border-line px-1.5 py-0.5 text-[10.5px] text-muted hover:text-ink">
@@ -349,13 +353,13 @@ export default function AssetsView() {
                         <AssetHistory asset={a} ep={ep} />
                       </div>
                     )}
-                    {panel[a.id] === 'copy' && scoped && (
+                    {panel[a.id] === 'copy' && epSeqs.length > 0 && (
                       <AssetCopyForm
                         asset={a}
                         ep={ep}
-                        seq={scoped}
+                        seq={scoped ?? epSeqs[0].seq}
+                        sequences={epSeqs}
                         taken={allAssets.map((x) => x.tag)}
-                        usingInSeq={usingHere(a)}
                         onCancel={() => togglePanel(a.id, 'copy')}
                         onDone={(m) => {
                           setNotice(m)
@@ -377,6 +381,7 @@ export default function AssetsView() {
           seq={scoped}
           assets={allAssets}
           seqsOf={seqsOf}
+          sequences={epSeqs}
           onClose={() => setImporting(false)}
           onDone={(m) => {
             setNotice(m)
@@ -388,6 +393,7 @@ export default function AssetsView() {
         <AssetViewer
           key={viewer.id}
           asset={allAssets.find((x) => x.id === viewer.id)!}
+          ep={ep}
           view={viewer.view}
           onClose={() => setViewer(null)}
           onRegenerate={(views) => {

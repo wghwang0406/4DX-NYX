@@ -1,21 +1,29 @@
 import { useEffect, useState } from 'react'
-import { X, ChevronLeft, ChevronRight, RefreshCw, FolderOpen, ImageOff } from 'lucide-react'
+import { X, ChevronLeft, ChevronRight, RefreshCw, FolderOpen, ImageOff, Wand2, Loader2 } from 'lucide-react'
 import { ASSET_VIEWS, type Asset, type Version } from '@conti/domain'
 import { fileUrl } from '../data/adapters'
+import EngineSwitch from './EngineSwitch'
 
 const VIEW_LABEL: Record<string, string> = { sheet: '시트', front: '정면', back: '후면', face: '얼굴', wide: '와이드', '34': '3/4', top: '탑', detail: '디테일' }
 const SOURCE_LABEL: Record<string, string> = { generated: '생성', edit: '수정', restyle: '다시 그리기', video_frame: '원본 프레임', upload: '올림', look: '룩 그대로' }
 
 interface Props {
   asset: Asset
+  ep: string
   view: string
   onClose: () => void
   /** 이 뷰(들)만 다시 생성 — 승인 카드가 뜬다 */
   onRegenerate: (views: string[]) => void
 }
 
-/** 에셋 이미지 크게 보기 — 뷰 전환(←/→), 버전 기록, 다시 생성·Finder. 생성은 여기서 바로 하지 않고 승인 카드를 거친다. */
-export default function AssetViewer({ asset, view: initialView, onClose, onRegenerate }: Props) {
+/**
+ * 에셋 이미지 크게 보기 — 뷰 전환(←/→), 버전 기록, 다시 생성·Finder, 그리고 이미지 투 이미지:
+ * 아래 칸에 바꿀 것을 한국어로 쓰면 보고 있는 버전을 레퍼런스로 그것만 바꾼 새 버전을 만든다 (승인 카드를 거친다).
+ */
+export default function AssetViewer({ asset, ep, view: initialView, onClose, onRegenerate }: Props) {
+  const [editText, setEditText] = useState('')
+  const [editBusy, setEditBusy] = useState(false)
+  const [editMsg, setEditMsg] = useState<string | null>(null)
   const views = ASSET_VIEWS[asset.kind]
   const [view, setView] = useState(initialView)
   const versions: Version[] = [...(asset.views[view] ?? [])].sort((a, b) => b.n - a.n)
@@ -31,6 +39,11 @@ export default function AssetViewer({ asset, view: initialView, onClose, onRegen
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // 수정 칸에 쓰는 중이면 화살표·Esc 를 가로채지 않는다
+      if ((e.target as HTMLElement | null)?.closest?.('input,textarea')) {
+        if (e.key === 'Escape') (e.target as HTMLElement).blur()
+        return
+      }
       if (e.key === 'Escape') onClose()
       else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
         const i = views.indexOf(view)
@@ -51,8 +64,9 @@ export default function AssetViewer({ asset, view: initialView, onClose, onRegen
   const step = (dir: 1 | -1) => setView(views[(views.indexOf(view) + dir + views.length) % views.length])
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black/[0.97] backdrop-blur-sm text-[12px]" data-testid="asset-viewer" onClick={onClose}>
-      <div className="flex shrink-0 items-center gap-3 border-b border-white/10 px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-y-0 left-0 right-[340px] z-50 flex flex-col bg-black/[0.97] backdrop-blur-sm text-[12px]" data-testid="asset-viewer" onClick={onClose}>
+      {/* 왼쪽 위 macOS 창 버튼(빨강·노랑·초록) 자리를 비운다 */}
+      <div className="flex shrink-0 items-center gap-3 border-b border-white/10 py-2.5 pl-[88px] pr-4" onClick={(e) => e.stopPropagation()}>
         <span className="font-mono text-[13px] text-accent">{asset.tag}</span>
         <span className="text-white/80">{asset.nameKo}</span>
         <div className="ml-4 flex gap-1">
@@ -73,6 +87,7 @@ export default function AssetViewer({ asset, view: initialView, onClose, onRegen
           })}
         </div>
         <div className="ml-auto flex items-center gap-2">
+          <EngineSwitch compact />
           {ver && (
             <button onClick={() => void window.conti.layout.reveal(ver.file)} className="flex items-center gap-1 rounded-md border border-white/15 px-2.5 py-1 text-white/80 hover:bg-white/10">
               <FolderOpen size={13} /> Finder에서 보기
@@ -136,6 +151,45 @@ export default function AssetViewer({ asset, view: initialView, onClose, onRegen
         )}
       </div>
 
+      {ver && (
+        <form
+          data-testid="viewer-edit"
+          className="mx-auto flex w-[min(880px,90%)] shrink-0 items-center gap-2 pt-2"
+          onClick={(e) => e.stopPropagation()}
+          onSubmit={(e) => {
+            e.preventDefault()
+            const t = editText.trim()
+            if (!t || editBusy) return
+            setEditBusy(true)
+            setEditMsg(null)
+            window.conti.api.assets
+              .editImage(ep, asset.id, view, ver.id, t)
+              .then((r) => {
+                setEditMsg(`승인 카드를 띄웠습니다 — "${r.instructionEn}"`)
+                setEditText('')
+              })
+              .catch((err: Error) => setEditMsg(err.message.replace(/^Error invoking remote method '[^']+': Error: /, '')))
+              .finally(() => setEditBusy(false))
+          }}
+        >
+          <Wand2 size={15} className="shrink-0 text-accent" />
+          <input
+            data-testid="viewer-edit-text"
+            value={editText}
+            onChange={(e) => setEditText(e.target.value)}
+            placeholder={`v${ver.n} 에서 바꿀 것 — 예: 머리를 짧게, 오른팔에 붕대 감기, 재킷을 갈색으로`}
+            className="min-w-0 flex-1 rounded-md border border-white/15 bg-white/5 px-3 py-1.5 text-white outline-none placeholder:text-white/35 focus:border-accent"
+          />
+          <button data-testid="viewer-edit-submit" disabled={!editText.trim() || editBusy} className="flex shrink-0 items-center gap-1 rounded-md bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-40">
+            {editBusy ? <Loader2 size={13} className="animate-spin" /> : null} 이 이미지 수정
+          </button>
+        </form>
+      )}
+      {editMsg && (
+        <div data-testid="viewer-edit-msg" className="shrink-0 px-4 pt-1 text-center text-[11.5px] text-accent" onClick={(e) => e.stopPropagation()}>
+          {editMsg}
+        </div>
+      )}
       <div className="shrink-0 px-4 py-1.5 text-center text-[11px] text-white/40" onClick={(e) => e.stopPropagation()}>
         {ver ? `v${ver.n}${ver.w && ver.h ? ` · ${ver.w}×${ver.h}` : ''} · ${new Date(ver.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${ver.file.split('/').pop()}` : ''}
         <span className="ml-3">← → 뷰 · 이미지 클릭 실제 크기 · Esc 닫기</span>

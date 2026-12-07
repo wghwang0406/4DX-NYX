@@ -85,6 +85,7 @@ function createWindow(): BrowserWindow {
     if (process.env.CONTI_E2E_ASSET_SEQS || process.env.CONTI_E2E_REVIEW) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_LOOK) Object.assign(query, { nav: 'Sources' })
     if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Shots' })
+    if (process.env.CONTI_E2E_R6) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_ASSET_EDIT) Object.assign(query, { nav: 'Assets' }) // 에셋 화면 (카드는 접힌 채로 시작)
     if (process.env.CONTI_VIDEO_UI) query.video = '1'
     if (process.env.CONTI_SETTINGS) query.settings = process.env.CONTI_SETTINGS
@@ -259,6 +260,116 @@ function createWindow(): BrowserWindow {
           await until(`(document.querySelector('[data-testid=name-text]')?.textContent ?? '') === '해수(형사)'`, 4000)
           r.name = await text('[data-testid=name-text]')
           await snap('asset_saved')
+        } catch (e) {
+          r.error = String((e as Error).stack ?? e)
+        }
+        await writeFile(out, JSON.stringify(r, null, 2))
+        app.quit()
+      }, 2500)
+    })
+  } else if (process.env.CONTI_E2E_R6) {
+    // 씬 보내기·복제 대상 씬 / 이미지 투 이미지 / 생성 중단 (가짜 CLI·가짜 AI). 프로젝트에 씬 미지정 @prop_우산 이 있어야 한다
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-r6.json'
+        const shots = process.env.CONTI_E2E_SHOTDIR
+        const js = (c: string) => win.webContents.executeJavaScript(c)
+        const wait = (ms: number) => new Promise((res) => setTimeout(res, ms))
+        const until = async (cond: string, ms: number) => {
+          for (let t = 0; t < ms; t += 200) {
+            if (await js(cond)) return true
+            await wait(200)
+          }
+          return false
+        }
+        const snap = async (name: string) => shots && writeFile(join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG())
+        const click = (sel: string) => js(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b) return false; b.click(); return true })()`)
+        const select = (sel: string, v: string) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+        const type = (sel: string, v: string) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
+        const tags = () => js(`[...document.querySelectorAll('[data-asset]')].map(e => e.dataset.asset)`)
+        const tab = async (t: string) => {
+          await click(`[data-seq-tab="${t}"]`)
+          await wait(500)
+        }
+        const notice = () => js(`document.querySelector('[data-testid=assets-notice]')?.textContent ?? null`)
+        const r: Record<string, unknown> = {}
+        try {
+          await until(`!!document.querySelector('[data-seq-tab]')`, 8000)
+          // 1) 씬 미지정 → S41 로 보내기
+          await tab('unassigned')
+          r.unassigned = await tags()
+          await select('[data-asset="@prop_우산"] [data-testid=scene-send-to]', 'S41')
+          await wait(200)
+          await click('[data-asset="@prop_우산"] [data-testid=scene-send-go]')
+          await wait(800)
+          r.sendNotice = await notice()
+          r.unassignedTabGone = !(await js(`!!document.querySelector('[data-seq-tab="unassigned"]')`))
+          await tab('S41')
+          r.inS41 = (await tags()).includes('@prop_우산')
+          // 2) S41 에서 S01 로 옮기기
+          await select('[data-asset="@prop_우산"] [data-testid=scene-send-to]', 'S01')
+          await wait(200)
+          await click('[data-asset="@prop_우산"] [data-testid=scene-send-move]')
+          await wait(800)
+          r.moveNotice = await notice()
+          r.afterMove = { s41: (await tags()).includes('@prop_우산') }
+          await tab('S01')
+          ;(r.afterMove as Record<string, unknown>).s01 = (await tags()).includes('@prop_우산')
+          // 3) S41 의 @prop_트럭 을 복제해 S01 로 보내기
+          await tab('S41')
+          await click('[data-asset="@prop_트럭"] [data-testid=card-copy]')
+          await until(`!!document.querySelector('[data-testid=copy-seq]')`, 2000)
+          await select('[data-testid=copy-seq]', 'S01')
+          await wait(200)
+          r.copyForm = await js(`document.querySelector('[data-testid=copy-form]')?.textContent.slice(0, 90)`)
+          await snap('r6-copy')
+          await click('[data-testid=copy-submit]')
+          await wait(900)
+          r.copyNotice = await notice()
+          r.copyInS41 = (await tags()).includes('@prop_트럭_B')
+          await tab('S01')
+          r.copyInS01 = (await tags()).includes('@prop_트럭_B')
+          // 4) 이미지 크게 보기 → 헤더가 창 버튼과 안 겹침 / 엔진 / 글로 수정 → 승인 카드
+          await tab('S01')
+          await click('[data-asset="@의현_underwater"] [data-thumb="@의현_underwater:sheet"]')
+          await until(`!!document.querySelector('[data-testid=asset-viewer]')`, 3000)
+          r.viewer = await js(`(() => { const t = document.querySelector('[data-testid=asset-viewer] .font-mono'); const v = document.querySelector('[data-testid=asset-viewer]').getBoundingClientRect(); return { tagLeft: Math.round(t.getBoundingClientRect().left), viewerRight: Math.round(v.right), winW: window.innerWidth, engine: !!document.querySelector('[data-testid=asset-viewer] [data-testid=engine-default]') } })()`)
+          await type('[data-testid=viewer-edit-text]', '오른팔에 붕대를 감아 줘')
+          await click('[data-testid=viewer-edit-submit]')
+          await until(`!!document.querySelector('[data-testid=viewer-edit-msg]')`, 8000)
+          r.editMsg = await js(`document.querySelector('[data-testid=viewer-edit-msg]')?.textContent`)
+          await wait(600)
+          await snap('r6-viewer')
+          const h = ipcHandle!.agentHost()!
+          const editReq = h.spendList().filter((x) => x.kind === 'image_edit').slice(-1)[0]
+          r.editCard = { status: editReq?.status, cardVisible: await js(`[...document.querySelectorAll('aside')].some(e => e.textContent.includes('이미지 수정 1장'))`) }
+          if (editReq) {
+            const pv = await h.spendPreview(editReq.requestId)
+            r.editPreview = { target: pv.items[0]?.target, refs: pv.items[0]?.refs, prompt: pv.items[0]?.prompt.split('\n')[0] }
+            await h.spendDecide(editReq.requestId, 'approved')
+            for (let i = 0; i < 100 && !['done', 'failed'].includes(h.spendList().find((x) => x.requestId === editReq.requestId)?.status ?? ''); i++) await wait(300)
+            const { readFile } = await import('node:fs/promises')
+            const ea = JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/episodes/EP01/assets.json'), 'utf8'))
+            const a = ea.assets.find((x: { tag: string }) => x.tag === '@의현_underwater')
+            const vs = a.views.sheet as Array<{ n: number; source: string; file: string }>
+            r.editResult = { status: h.spendList().find((x) => x.requestId === editReq.requestId)?.status, last: vs[vs.length - 1] }
+          }
+          await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
+          await wait(300)
+          // 5) 생성 중단 — 카드의 [중단]
+          const req = await h.requestSpend('conti_generate', { seq: 'S41', shots: ['0050', '0060'], style: 'sketch' })
+          await h.spendDecide(req.requestId, 'approved')
+          for (let i = 0; i < 60 && !h.jobs(req.requestId).every((j) => ['submitted', 'running'].includes(j.status)); i++) await wait(200)
+          r.beforeCancel = h.jobs(req.requestId).map((j) => j.status)
+          await js(`window.confirm = () => true; true`)
+          await until(`!!document.querySelector('[data-testid=spend-cancel]')`, 3000)
+          await snap('r6-cancel-card')
+          await click('[data-testid=spend-cancel]')
+          for (let i = 0; i < 30 && !h.jobs(req.requestId).every((j) => j.status === 'cancelled'); i++) await wait(200)
+          await wait(800)
+          r.afterCancel = h.jobs(req.requestId).map((j) => `${j.status}:${j.error ?? ''}`)
+          r.notify = (await ipcHandle!.notify.list())[0]?.title
+          await snap('r6-cancelled')
         } catch (e) {
           r.error = String((e as Error).stack ?? e)
         }

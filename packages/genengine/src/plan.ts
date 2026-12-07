@@ -141,6 +141,7 @@ async function planByKind(ctx: PlanContext, kind: SpendKind, args: Record<string
     case 'assets_generate':
       return planAssets(ctx, args as { ep: string; ids: string[]; views?: string[] })
     case 'image_edit':
+      if ((args as { assetId?: string }).assetId) return planAssetEdit(ctx, args as unknown as AssetEditArgs)
       return planEdit(ctx, args as { seq: string; shotNo: string; instructionEn: string; model?: string })
     case 'panel_restyle':
       return planRestyle(ctx, args as { seq: string; shotNos: string[] })
@@ -406,6 +407,43 @@ function requireCurrent(seq: Sequence, no: string): { shot: Shot; file: string; 
   const v = currentContiVersion(shot)
   if (!v) throw new PlanError(`${no}: 편집할 콘티 이미지가 아직 없습니다 (먼저 생성)`)
   return { shot, file: v.file, versionId: v.id }
+}
+
+/** 에셋 이미지(시트·뷰) 수정 — 보던 버전을 레퍼런스로 붙이고 바꿀 것만 (Lira surgical edit). 결과는 그 뷰의 새 버전 */
+interface AssetEditArgs {
+  ep: string
+  assetId: string
+  view: string
+  versionId?: string
+  instructionEn: string
+  model?: string
+}
+async function planAssetEdit(ctx: PlanContext, a: AssetEditArgs): Promise<PlanResult> {
+  const project = ctx.store.getProject()
+  const asset = (await ctx.store.listAssets(a.ep)).assets.find((x) => x.id === a.assetId)
+  if (!asset) throw new PlanError(`에셋 없음: ${a.assetId}`)
+  const vers = asset.views[a.view] ?? []
+  const v = vers.find((x) => x.id === a.versionId) ?? [...vers].sort((x, y) => y.n - x.n)[0]
+  if (!v) throw new PlanError(`${asset.tag} ${a.view}: 고칠 이미지가 없습니다`)
+  const model = ctx.models.resolve(a.model ?? ROUTE.edit)
+  const built = surgicalEditPrompt(a.instructionEn)
+  const aspect = asset.kind === 'char' ? (a.view === 'face' ? '1:1' : a.view === 'sheet' ? '16:9' : '3:4') : asset.kind === 'prop' ? '1:1' : project.defaults.aspect
+  return {
+    plans: [
+      {
+        kind: 'image_edit',
+        target: { type: 'asset', ep: a.ep, assetId: asset.id, tag: asset.tag, kind: asset.kind, view: a.view },
+        model,
+        params: imageParams(ctx.models, model, project, aspect, 'high'),
+        prompt: built.text,
+        refs: [{ file: v.file, label: `${asset.tag} ${a.view} v${v.n}` }],
+        source: 'edit',
+        parentVersionId: v.id,
+        lint: built.warnings,
+      },
+    ],
+    notes: [],
+  }
 }
 
 async function planEdit(ctx: PlanContext, a: { seq: string; shotNo: string; instructionEn: string; model?: string }): Promise<PlanResult> {

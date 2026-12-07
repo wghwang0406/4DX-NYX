@@ -324,6 +324,22 @@ describe('JobService (fake CLI, zero credits)', () => {
     return { root, store, cli, svc, events, fakeDir }
   }
 
+  it('cancel: a queued or in-flight job stops, keeps no version, and the request counts it as cancelled', async () => {
+    const { store, svc, events } = await setup('cancel', { FAKE_HF_POLLS: '50' })
+    const r = await planRequest({ store, models }, 'conti_generate', { seq: 'S41', shots: ['0020', '0030'], style: 'sketch' }, 'approved')
+    const jobs = await svc.submit('req-c', r.plans)
+    for (let i = 0; i < 100 && svc.list('req-c').some((j) => j.status !== 'running' && j.status !== 'submitted'); i++) await new Promise((res) => setTimeout(res, 30))
+    expect(await svc.cancelRequest('req-c')).toBe(2)
+    await new Promise((res) => setTimeout(res, 300))
+    expect(svc.list('req-c').map((j) => j.status)).toEqual(['cancelled', 'cancelled'])
+    expect(svc.list('req-c')[0].error).toMatch(/중단함/)
+    const shot = store.getSequence('S41')!.shots.find((s) => s.no === '0020')!
+    expect(shot.panels.flatMap((p) => p.versions.conti)).toHaveLength(0)
+    expect(shot.stages.conti.status).toBe('none')
+    expect(events.some((e) => e.t === 'request_done' && e.requestId === 'req-c' && e.cancelled === 2 && e.failed === 0)).toBe(true)
+    expect(await svc.cancel(jobs[0].id)).toBe(false) // 이미 끝난 작업
+  })
+
   it('multi-shot grid: one job for the group, split into a version per shot (pilot follow-up skips the group)', async () => {
     const cellsFor: number[] = []
     const { root, store, svc } = await setup('grid', {}, {

@@ -330,6 +330,19 @@ function SpendCard({
             <div className="h-full bg-accent" style={{ width: `${(100 * (req.progress.done + req.progress.failed)) / Math.max(1, req.progress.total)}%` }} />
           </div>
         )}
+        {active && api && (
+          <button
+            data-testid="spend-cancel"
+            onClick={() => {
+              if (!window.confirm('남은 생성을 모두 중단할까요?\n\n이미 Higgsfield 에 제출된 장은 서버에서 계속 돌아 크레딧이 들 수 있습니다 — 결과만 받지 않습니다.')) return
+              void api.spendCancel(req.requestId).then(() => api.jobs(req.requestId).then(setJobs))
+            }}
+            className="shrink-0 rounded-md border border-red-900/60 px-2 py-0.5 text-[11px] text-red-300 hover:bg-red-950/40"
+            title="남은 작업을 모두 중단 (파일럿이었으면 후속 카드도 만들지 않음)"
+          >
+            중단
+          </button>
+        )}
       </div>
       <p className="mt-2 text-[12px] leading-relaxed text-muted">
         {req.shots?.length ? `대상: ${req.shots.slice(0, 6).join(', ')}${req.shots.length > 6 ? ` 외 ${req.shots.length - 6}` : ''}` : req.seq ? `${req.seq} 전체` : '에셋 시트·뷰'}
@@ -456,13 +469,18 @@ function SpendCard({
         <div className="mt-2 max-h-40 space-y-0.5 overflow-y-auto text-[11px]">
           {jobs.map((j) => (
             <div key={j.id} className="flex items-center gap-2">
-              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${j.status === 'done' ? 'bg-emerald-400' : j.status === 'failed' || j.status === 'unknown' ? 'bg-red-400' : 'animate-pulse bg-accent'}`} />
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${j.status === 'done' ? 'bg-emerald-400' : j.status === 'failed' || j.status === 'unknown' ? 'bg-red-400' : j.status === 'cancelled' ? 'bg-muted' : 'animate-pulse bg-accent'}`} />
               <span className="font-mono">{j.target}</span>
               {j.model === 'codex_image' && <span className="shrink-0 rounded bg-accent-soft px-1 text-[9.5px] text-accent">GPT</span>}
               <span className="truncate text-muted">{j.status === 'done' ? j.outFile?.split('/').pop() : j.error ?? j.status}</span>
-              {(j.status === 'failed' || j.status === 'unknown') && api && (
+              {(j.status === 'failed' || j.status === 'unknown' || j.status === 'cancelled') && api && (
                 <button onClick={() => void api.jobResubmit(j.id).then(() => api.jobs(req.requestId).then(setJobs))} className="ml-auto shrink-0 rounded border border-line px-1 text-[10px] text-muted hover:text-ink">
                   다시
+                </button>
+              )}
+              {!['done', 'failed', 'unknown', 'cancelled'].includes(j.status) && api && (
+                <button data-testid="job-cancel" onClick={() => void api.jobCancel(j.id).then(() => api.jobs(req.requestId).then(setJobs))} title="이 장만 중단" className="ml-auto shrink-0 rounded border border-line px-1 text-[10px] text-muted hover:text-red-300">
+                  중단
                 </button>
               )}
             </div>

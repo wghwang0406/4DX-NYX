@@ -44,7 +44,7 @@ export const JobRecord = z.object({
 })
 export type JobRecord = z.infer<typeof JobRecord> & { target: JobTarget; kind: SpendKind; source: VersionSource }
 
-export type JobEvent = { t: 'job'; job: JobRecord } | { t: 'request_done'; requestId: string; done: number; failed: number }
+export type JobEvent = { t: 'job'; job: JobRecord } | { t: 'request_done'; requestId: string; done: number; failed: number; cancelled?: number }
 
 export interface JobServiceOptions {
   store: ProjectStore
@@ -92,6 +92,8 @@ export class JobService {
   }
 
   private async set(job: JobRecord, status: JobStatus, patch: Partial<JobRecord> = {}) {
+    // 중단한 작업은 늦게 끝난 단계가 상태를 덮지 못한다
+    if (this.cancelled.has(job.id) && status !== 'cancelled') return
     Object.assign(job, patch, { status })
     await this.save(job)
     const started = status === 'submitted' || (status === 'running' && job.engine === 'codex' && !patch.remote)
@@ -104,7 +106,8 @@ export class JobService {
   private checkRequestDone(requestId: string) {
     const all = this.list(requestId)
     if (all.length && all.every((j) => TERMINAL.has(j.status))) {
-      this.o.onEvent?.({ t: 'request_done', requestId, done: all.filter((j) => j.status === 'done').length, failed: all.filter((j) => j.status !== 'done').length })
+      const cancelled = all.filter((j) => j.status === 'cancelled').length
+      this.o.onEvent?.({ t: 'request_done', requestId, done: all.filter((j) => j.status === 'done').length, failed: all.filter((j) => j.status !== 'done' && j.status !== 'cancelled').length, cancelled })
     }
   }
 
@@ -247,10 +250,33 @@ export class JobService {
     return n
   }
 
-  async cancel(jobId: string) {
+  private cancelled = new Set<string>()
+  private aborts = new Map<string, AbortController>()
+
+  /**
+   * 중단 — 대기 중이면 바로, 진행 중이면 다음 단계에서 멈추고 결과를 버린다 (GPT 엔진은 프로세스를 끈다).
+   * Higgsfield 에 이미 제출된 작업은 서버에서 계속 돌 수 있고 크레딧이 들 수 있다 — 결과만 받지 않는다.
+   */
+  async cancel(jobId: string): Promise<boolean> {
     const j = this.jobs.get(jobId)
-    if (!j) return
-    if (j.status === 'queued') await this.set(j, 'cancelled')
+    if (!j || TERMINAL.has(j.status)) return false
+    const submitted = !!j.remote?.jobId
+    this.cancelled.add(j.id)
+    this.aborts.get(j.id)?.abort()
+    await this.set(j, 'cancelled', { error: submitted && j.engine !== 'codex' ? '중단함 — 이미 서버에 제출돼 크레딧이 들었을 수 있습니다' : '중단함' })
+    if (j.target.type === 'shot') await this.restoreShotStage(j)
+    return true
+  }
+
+  /** 한 요청의 남은 작업을 모두 중단. 중단한 수 */
+  async cancelRequest(requestId: string): Promise<number> {
+    let n = 0
+    for (const j of this.list(requestId)) if (await this.cancel(j.id)) n++
+    return n
+  }
+
+  private isCancelled(j: JobRecord) {
+    return this.cancelled.has(j.id)
   }
 
   async stop() {
@@ -323,6 +349,7 @@ export class JobService {
         media.push(up.id)
       }
       j.inputHash = sha256(JSON.stringify({ model: j.model, params: j.params, prompt: j.prompt, refs: j.refs.map((r) => r.sha256) }))
+      if (this.isCancelled(j)) return
       const params: CliParams = { ...j.params }
       if (media.length) params['image-references'] = media
       await this.set(j, 'submitting')
@@ -348,7 +375,7 @@ export class JobService {
     const maxPoll = this.o.maxPollMs ?? 15 * 60_000
     let resultUrl = j.remote?.resultUrl
     while (!resultUrl) {
-      if (this.stopped) return
+      if (this.stopped || this.isCancelled(j)) return
       if (Date.now() - started > maxPoll) throw new Error(`결과 대기 시간 초과 (${Math.round(maxPoll / 60000)}분) — 작업은 서버에 남아 있습니다: ${j.remote!.jobId}`)
       const r = await this.o.cli.get(j.remote!.jobId)
       const st = remoteState(r.status)
@@ -369,6 +396,7 @@ export class JobService {
   }
 
   private async finalize(j: JobRecord, rel: string, n: number, img: { sha256: string; w?: number; h?: number }) {
+    if (this.isCancelled(j)) return // 중단한 작업 — 받은 파일은 두되 버전으로 올리지 않는다
     if (j.target.type === 'shot' && j.target.grid) return this.finalizeGrid(j, rel)
     const version = Version.parse({
       id: randomUUID(),
@@ -421,13 +449,22 @@ export class JobService {
     j.refs = j.refs.map((r, i) => ({ ...r, sha256: hashes[i] }))
     j.inputHash = sha256(JSON.stringify({ model: j.model, params: j.params, prompt: j.prompt, refs: hashes }))
     await this.set(j, 'running')
-    const r = await this.o.codex.generate({
-      prompt: j.prompt,
-      refs,
-      aspect: j.params.aspect_ratio ?? '16:9',
-      cwd: this.root,
-      onThread: (t) => void this.set(j, 'running', { remote: { jobId: `codex:${t}`, status: 'running' } }),
-    })
+    const ac = new AbortController()
+    this.aborts.set(j.id, ac)
+    let r: { file: string; threadId: string }
+    try {
+      r = await this.o.codex.generate({
+        prompt: j.prompt,
+        refs,
+        aspect: j.params.aspect_ratio ?? '16:9',
+        cwd: this.root,
+        signal: ac.signal,
+        onThread: (t) => void this.set(j, 'running', { remote: { jobId: `codex:${t}`, status: 'running' } }),
+      })
+    } finally {
+      this.aborts.delete(j.id)
+    }
+    if (this.isCancelled(j)) return
     if (!j.remote?.jobId) j.remote = { jobId: `codex:${r.threadId}`, status: 'running' }
     await this.finishFromFile(j, r.file)
   }
@@ -500,6 +537,18 @@ export class JobService {
     if (!ea.assets.some((a) => a.id === t.assetId)) throw new Error(`에셋이 사라졌습니다: ${t.tag} (파일은 ${version.file})`)
     // 같은 에셋의 뷰 작업 여러 개가 동시에 끝나도 서로의 버전을 덮지 않게 — 저장 직전 값에 붙인다
     await this.o.store.mutateAsset(t.ep, t.assetId, (asset) => ({ ...asset, views: { ...asset.views, [t.view]: [...(asset.views[t.view] ?? []), version] } }), { by: 'gen' })
+  }
+
+  /** 중단 뒤 샷 단계 — 그림이 있으면 확인(review), 없으면 처음(none)으로 */
+  private async restoreShotStage(j: JobRecord) {
+    const t = j.target as Extract<JobTarget, { type: 'shot' }>
+    const ids = t.grid ? t.grid.shotIds : [t.shotId]
+    const stage = t.stage === 'image' ? 'image' : 'conti'
+    for (const id of ids) {
+      const shot = this.o.store.getSequence(t.seq)?.shots.find((s) => s.id === id)
+      if (!shot || !['queued', 'running'].includes(shot.stages[stage].status)) continue
+      await this.o.store.updateShot(t.seq, id, { stages: { ...shot.stages, [stage]: { ...shot.stages[stage], status: shot.stages[stage].currentVersionId ? 'review' : 'none', updatedAt: Date.now() } } })
+    }
   }
 
   private async setShotStage(j: JobRecord, status: 'queued' | 'running' | 'failed') {

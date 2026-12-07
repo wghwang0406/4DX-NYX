@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Copy, Link2, Search, X } from 'lucide-react'
-import { ASSET_VIEWS, nextVariant, type Asset } from '@conti/domain'
+import { ASSET_VIEWS, nextVariant, shotUsesTag, type Asset, type Sequence } from '@conti/domain'
 import { fileUrl } from '../data/adapters'
 
 const KIND_LABEL = { char: '등장체', loc: '배경', prop: '소품' } as const
@@ -14,38 +14,41 @@ const thumb = (a: Asset) => {
 }
 
 /**
- * 복제해서 변형 — 새 태그·이름(기본 _B, " B")으로 글·이미지를 그대로 가진 새 에셋을 이 씬용으로 만든다.
- * 이 씬 샷이 원래 에셋을 쓰고 있으면 "샷도 새 에셋으로 바꾸기"를 고를 수 있다 (켜면 원래 에셋은 이 씬에서 빠진다).
+ * 복제해서 변형 — 새 태그·이름(기본 _B, " B")으로 글·이미지를 그대로 가진 새 에셋을 만들어 [보낼 씬] 으로 보낸다.
+ * 그 씬 샷이 원래 에셋을 쓰고 있으면 "샷도 새 에셋으로 바꾸기"를 고를 수 있다 (켜면 원래 에셋은 그 씬에서 빠진다).
  */
 export function AssetCopyForm({
   asset,
   ep,
-  seq,
+  seq: initialSeq,
+  sequences,
   taken,
-  usingInSeq,
   onDone,
   onCancel,
 }: {
   asset: Asset
   ep: string
+  /** 기본으로 고를 보낼 씬 */
   seq: string
+  /** 보낼 수 있는 씬 (이 에피소드) */
+  sequences: Array<Pick<Sequence, 'seq' | 'headingKo' | 'shots'>>
   taken: string[]
-  /** 이 씬에서 원래 에셋을 쓰는 샷 수 */
-  usingInSeq: number
   onDone: (msg: string) => void
   onCancel: () => void
 }) {
   const init = useMemo(() => nextVariant(asset.tag, asset.nameKo, taken), [asset, taken])
   const [tag, setTag] = useState(init.tag)
   const [name, setName] = useState(init.nameKo)
-  const [replace, setReplace] = useState(usingInSeq > 0)
+  const [seq, setSeq] = useState(initialSeq)
+  const usingInSeq = (sequences.find((s) => s.seq === seq)?.shots ?? []).filter((sh) => shotUsesTag(sh, asset.tag)).length
+  const [replace, setReplace] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const submit = async () => {
     setBusy(true)
     setErr(null)
     try {
-      const r = await window.conti.api.assets.copy(ep, asset.id, seq, { tag, nameKo: name, replaceInSeq: replace })
+      const r = await window.conti.api.assets.copy(ep, asset.id, seq, { tag, nameKo: name, replaceInSeq: replace && usingInSeq > 0 })
       onDone(`${r.tag} 를 ${seq} 용으로 만들었습니다${r.retagged ? ` · 샷 ${r.retagged}개를 바꿈` : ''}. 글을 고친 뒤 시트를 다시 생성하세요.`)
     } catch (e) {
       setErr(errText(e))
@@ -55,14 +58,24 @@ export function AssetCopyForm({
   }
   return (
     <div data-testid="copy-form" className="mt-2 space-y-1.5 rounded border border-line bg-bg/60 p-2 text-[11.5px]" onClick={(e) => e.stopPropagation()}>
-      <div className="text-muted">{asset.tag} 를 복제해 {seq} 에서 따로 고쳐 쓸 새 에셋을 만듭니다.</div>
+      <div className="flex flex-wrap items-center gap-1.5 text-muted">
+        {asset.tag} 를 복제해
+        <select data-testid="copy-seq" value={seq} onChange={(e) => setSeq(e.target.value)} className="rounded border border-line bg-bg px-1 py-0.5 font-mono text-ink outline-none focus:border-accent" title="새 에셋을 보낼 씬">
+          {sequences.map((s) => (
+            <option key={s.seq} value={s.seq}>
+              {s.seq} {s.headingKo}
+            </option>
+          ))}
+        </select>
+        로 보낼 새 에셋을 만듭니다 (따로 고쳐 씀).
+      </div>
       <div className="flex gap-1.5">
         <input data-testid="copy-tag" value={tag} onChange={(e) => setTag(e.target.value)} className="w-1/2 rounded border border-line bg-bg px-1.5 py-1 font-mono outline-none focus:border-accent" />
         <input data-testid="copy-name" value={name} onChange={(e) => setName(e.target.value)} className="w-1/2 rounded border border-line bg-bg px-1.5 py-1 outline-none focus:border-accent" />
       </div>
       {usingInSeq > 0 && (
         <label className="flex items-center gap-1.5 text-muted">
-          <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
+          <input type="checkbox" checked={replace && usingInSeq > 0} onChange={(e) => setReplace(e.target.checked)} />
           {seq} 샷 {usingInSeq}개도 새 에셋으로 바꾸기 (원래 {asset.tag} 는 {seq} 에서 빠집니다)
         </label>
       )}
@@ -85,6 +98,7 @@ export default function AssetImport({
   seq,
   assets,
   seqsOf,
+  sequences,
   onClose,
   onDone,
 }: {
@@ -92,6 +106,7 @@ export default function AssetImport({
   seq: string
   assets: Asset[]
   seqsOf: Map<string, string[]>
+  sequences: Array<Pick<Sequence, 'seq' | 'headingKo' | 'shots'>>
   onClose: () => void
   onDone: (msg: string) => void
 }) {
@@ -169,7 +184,7 @@ export default function AssetImport({
                       </button>
                     </div>
                     {copying === a.id && (
-                      <AssetCopyForm asset={a} ep={ep} seq={seq} taken={assets.map((x) => x.tag)} usingInSeq={0} onDone={onDone} onCancel={() => setCopying(null)} />
+                      <AssetCopyForm asset={a} ep={ep} seq={seq} sequences={sequences} taken={assets.map((x) => x.tag)} onDone={onDone} onCancel={() => setCopying(null)} />
                     )}
                   </div>
                 )

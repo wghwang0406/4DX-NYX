@@ -130,6 +130,7 @@ export class AgentHost {
           const inp = promptInput<Array<{ id: string; field: string; en: string }>>(req.prompt) ?? []
           return { data: { items: inp.map((x) => ({ id: x.id, field: x.field, ko: `[번역] ${x.en}` })) } }
         }
+        if ('instructionEn' in props) return { data: { instructionEn: `[fake] ${(/<<<EDIT\n([\s\S]*?)\nEDIT>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
         if ('styleEn' in props) return { data: { styleEn: `[fake] ${(/<<<STYLE\n([\s\S]*?)\nSTYLE>>>/.exec(req.prompt) ?? [])[1] ?? ''} style.` } }
         if ('checks' in props) return { data: { checks: [...req.prompt.matchAll(/- (\d{4}): generated image/g)].map((m) => ({ no: m[1], tag: '@?', ok: true })) } }
         const shots = [...req.prompt.matchAll(/- (\d{4}): storyboard = image \d+; listed size (\w+|\?); characters ([^;]*);/g)].map((m) => ({ no: m[1], shotSize: m[2] === '?' ? 'MS' : m[2], angleEn: 'eye-level', expressionEn: m[3] === 'none' ? '' : 'jaw set, a held blink', useConti: true, people: m[3] === 'none' ? 0 : m[3].split(',').length }))
@@ -142,6 +143,22 @@ export class AgentHost {
       const r = await runStructured({ kind, cwd: this.store.root, prompt: req.prompt, images: req.images, schema: req.schema, timeoutMs: 240_000 })
       return { data: r.data }
     }) as unknown as RunAi
+  }
+
+  /** 이미지 수정 — 한국어로 쓴 "바꿀 것"을 이미지 편집 모델용 영문 지시 한 줄로 (텍스트만) */
+  async editToEn(ko: string): Promise<string> {
+    const run = await this.aiRunner()
+    const prompt = [
+      'Rewrite this Korean image-edit request as ONE short English instruction for an image edit model.',
+      'Say only what changes, concretely and visibly (what, where, how). Positive phrasing, no style or camera words unless asked, no real names or brands.',
+      '<<<EDIT',
+      ko.trim(),
+      'EDIT>>>',
+    ].join('\n')
+    const r = await run<{ instructionEn: string }>({ prompt, images: [], schema: { type: 'object', properties: { instructionEn: { type: 'string' } }, required: ['instructionEn'] } })
+    const en = (r.data.instructionEn ?? '').trim()
+    if (!en) throw new Error('수정 내용을 영문으로 옮기지 못했습니다')
+    return en
   }
 
   /** 앞단 룩 "직접 입력" — 한국어로 쓴 그림 스타일을 생성용 영문 스타일 문장 하나로 (텍스트만) */
@@ -752,7 +769,7 @@ export class AgentHost {
     if (view) {
       view.status = e.failed && !e.done ? 'failed' : 'done'
       this.emit({ t: 'spend', request: view })
-      this.notifyRequestDone(view, e.done, e.failed)
+      this.notifyRequestDone(view, e.done, e.failed, e.cancelled ?? 0)
       if (view.kind === 'image_generate' && e.done > 0) void this.runDrift(view)
     }
     const rest = this.pendingRest.get(e.requestId)
@@ -767,20 +784,21 @@ export class AgentHost {
 
   /** 생성 묶음이 끝났다 — 몇 장 됐고 몇 장 안 됐는지, 안 된 컷과 이유. 잔액도 다시 읽는다 */
   private notified = new Map<string, string>()
-  private notifyRequestDone(view: SpendRequestView, done: number, failed: number) {
+  private notifyRequestDone(view: SpendRequestView, done: number, failed: number, cancelled = 0) {
     // 같은 결과로 두 번 알리지 않는다 (작업 여럿이 동시에 끝나면 request_done 이 여러 번 온다). 다시 돌려 결과가 바뀌면 새로 알린다
-    const key = `${done}/${failed}`
+    const key = `${done}/${failed}/${cancelled}`
     if (this.notified.get(view.requestId) === key) return
     this.notified.set(view.requestId, key)
     const label = SPEND_LABEL[view.kind] ?? '생성'
     const jobs = this.jobsvc?.list(view.requestId) ?? []
-    const bad = jobs.filter((j) => j.status !== 'done')
-    const title = !failed ? `${label} ${done}장 완료` : !done ? `${label} ${failed}장 실패` : `${label}: ${done}장 성공 · ${failed}장 실패`
+    const bad = jobs.filter((j) => j.status !== 'done' && j.status !== 'cancelled')
+    const parts = [done ? `${done}장 완료` : '', failed ? `${failed}장 실패` : '', cancelled ? `${cancelled}장 중단` : ''].filter(Boolean)
+    const title = parts.length === 1 && !failed && !cancelled ? `${label} ${done}장 완료` : `${label}: ${parts.join(' · ')}`
     const lines = bad.slice(0, 5).map((j) => `${targetLabel(j)} — ${j.error ?? j.status}`)
     if (bad.length > 5) lines.push(`외 ${bad.length - 5}장`)
     const firstBad = bad.find((j) => j.target.type === 'shot')
     const target = spendTarget(view, firstBad?.target.type === 'shot' ? firstBad.target.shotNo : undefined)
-    void this.services.notify?.push({ level: !failed ? 'ok' : done ? 'warn' : 'fail', title, lines, target, root: this.store.root })
+    void this.services.notify?.push({ level: failed ? (done ? 'warn' : 'fail') : cancelled ? 'info' : 'ok', title, lines, target, root: this.store.root })
     void this.services.credits?.get(true)
   }
 
@@ -791,6 +809,17 @@ export class AgentHost {
 
   jobs(requestId?: string): JobView[] {
     return (this.jobsvc?.list(requestId) ?? []).map(jobView)
+  }
+
+  async jobCancel(jobId: string): Promise<boolean> {
+    const { jobs } = this.requireEngine()
+    return jobs.cancel(jobId)
+  }
+
+  async spendCancel(requestId: string): Promise<number> {
+    const { jobs } = this.requireEngine()
+    this.pendingRest.delete(requestId) // 파일럿이었으면 후속 카드도 만들지 않는다
+    return jobs.cancelRequest(requestId)
   }
 
   async jobResubmit(jobId: string): Promise<JobView> {

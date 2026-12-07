@@ -3,6 +3,7 @@ import { Check, Loader2, Pencil } from 'lucide-react'
 import type { Project } from '@conti/domain'
 import { useProject } from '../state/project'
 import type { LookPatch } from '../../../shared/ipc'
+import EngineSwitch from './EngineSwitch'
 
 export const ASPECTS: Array<{ v: string; label: string; hint?: string }> = [
   { v: '16:9', label: '16:9', hint: 'HD 와이드' },
@@ -24,8 +25,8 @@ export const STYLES = [
   { v: 'custom', label: '직접 입력' },
 ] as const
 export const MODES = [
-  { v: 'conti', label: '콘티', hint: '흑백 스케치 — 빠르게 구도·연기 확인' },
-  { v: 'look', label: '룩', hint: '고른 스타일로 그린 컷 — 콘티가 곧 룩' },
+  { v: 'conti', label: '콘티 (흑백 스케치)', hint: '연필 선화로 구도·동선·연기만 빠르게 봅니다. 색·조명·질감은 없습니다' },
+  { v: 'look', label: '룩 (스타일 그림)', hint: '같은 구도를 아래 룩 스타일(실사·애니·3D)로, 색·조명까지 그려 완성 톤을 봅니다' },
 ] as const
 
 /** 화면비 + 해상도 → 대략의 픽셀 크기 (긴 변 기준) */
@@ -112,6 +113,9 @@ export default function LookSettings({ variant = 'full' }: { variant?: 'full' | 
           {ASPECTS.find((a) => a.v === p.defaults.aspect)?.label ?? p.defaults.aspect} · {p.look.resolution.toUpperCase()} ({pixelSize(p.defaults.aspect, p.look.resolution)})
         </span>
         {busy && <Loader2 size={12} className="animate-spin text-muted" />}
+        <span className="ml-auto">
+          <EngineSwitch compact />
+        </span>
         {p.look.mode === 'look' && customBox}
         {err && <span className="text-warn">{err}</span>}
       </div>
@@ -168,7 +172,9 @@ export default function LookSettings({ variant = 'full' }: { variant?: 'full' | 
                 {m.label}
               </button>
             ))}
-            <span className="text-[11.5px] text-muted">{MODES.find((m) => m.v === p.look.mode)?.hint} · 최종 이미지는 Images 에서 (룩을 그대로 쓰거나 다시 그림)</span>
+            <span className="text-[11.5px] text-muted">
+              {MODES.find((m) => m.v === p.look.mode)?.hint}. 둘 다 같은 샷·구도이고 장당 크레딧도 같습니다. 최종 이미지는 Images 에서 (룩을 그대로 쓰거나 다시 그림)
+            </span>
           </div>
           <span className="text-muted">룩 스타일</span>
           <div className="flex flex-col gap-1.5">

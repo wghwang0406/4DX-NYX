@@ -111,5 +111,9 @@ export interface AgentApi {
   requestSpend(kind: SpendKindView, args: Record<string, unknown>): Promise<SpendRequestView>
   jobs(requestId?: string): Promise<JobView[]>
   jobResubmit(jobId: string): Promise<JobView>
+  /** 진행 중인 작업 하나 중단 */
+  jobCancel(jobId: string): Promise<boolean>
+  /** 승인한 요청의 남은 작업 전부 중단 (파일럿 후속 카드도 만들지 않는다). 중단한 수 */
+  spendCancel(requestId: string): Promise<number>
   runTask(task: 'setup' | 'breakdown', seq?: string): Promise<{ threadId: string }>
 }

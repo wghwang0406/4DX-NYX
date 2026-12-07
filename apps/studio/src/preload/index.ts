@@ -47,6 +47,7 @@ const api: Api = {
     koToEn: (ep, id, items) => invoke('assets:koToEn', ep, id, items),
     reconcileKo: (ep, ids, force) => invoke('assets:reconcileKo', ep, ids, force),
     history: (ep, id) => invoke('assets:history', ep, id),
+    editImage: (ep, id, view, versionId, textKo) => invoke('assets:editImage', ep, id, view, versionId, textKo),
     restore: (ep, id, entryId) => invoke('assets:restore', ep, id, entryId),
     restoreImage: (ep, id, view, versionId) => invoke('assets:restoreImage', ep, id, view, versionId),
     link: (ep, id, seq) => invoke('assets:link', ep, id, seq),
@@ -82,6 +83,8 @@ const agent: AgentApi = {
   requestSpend: (kind, args) => invoke('agent:requestSpend', kind, args),
   jobs: (requestId) => invoke('agent:jobs', requestId),
   jobResubmit: (id) => invoke('agent:jobResubmit', id),
+  jobCancel: (id) => invoke('agent:jobCancel', id),
+  spendCancel: (id) => invoke('agent:spendCancel', id),
   runTask: (task, seq) => invoke('agent:runTask', task, seq),
 }
 
