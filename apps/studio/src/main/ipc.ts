@@ -59,7 +59,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
     await host?.stop().catch(() => {})
     store = s
     const unsubStore = s.onChange((e) =>
-      broadcast(e.type === 'project' ? { type: 'project' } : e.type === 'assets' ? { type: 'assets', ep: e.ep } : { type: 'sequence', seq: e.sequence.seq }),
+      broadcast(e.type === 'project' ? { type: 'project' } : e.type === 'assets' ? { type: 'assets', ep: e.ep } : e.type === 'review' ? { type: 'review' } : { type: 'sequence', seq: e.sequence.seq }),
     )
     host = new AgentHost(s, getWindow, undefined, { notify, credits })
     host.start().catch((err) => console.error('AgentHost start failed', err))
@@ -437,6 +437,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
     }
   })
   ipcMain.handle('assets:history', (_e, ep: string, id: string) => requireStore().assetHistory(ep, id))
+  // 확인 질문 — OK / 선택지(바로 적용) / 직접 답(AI 가 반영)
+  ipcMain.handle('review:list', () => requireStore().listReview())
+  ipcMain.handle('review:resolve', async (_e, id: string, choice: { ok: true } | { option: number } | { text: string }) => {
+    const r = await requireStore().resolveReview(id, choice)
+    if ('text' in choice) await requireHost().answerReview(r.item)
+    return { staleShots: r.staleShots }
+  })
   ipcMain.handle('assets:restore', async (_e, ep: string, id: string, entryId: string) => ({ staleShots: (await requireStore().restoreAsset(ep, id, entryId)).staleShots }))
   ipcMain.handle('assets:restoreImage', async (_e, ep: string, id: string, view: string, versionId: string) => ({
     staleShots: (await requireStore().restoreAssetImage(ep, id, view, versionId)).staleShots,

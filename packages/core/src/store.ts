@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -12,6 +13,8 @@ import {
   assetSnapshot,
   shotUsesTag,
   withKoSync,
+  ReviewItem,
+  ReviewApply,
   type AssetHistoryEntry,
   type AssetWriteMeta,
   type Shot,
@@ -208,6 +211,83 @@ export class ProjectStore {
     )
     const staleShots = changed ? await this.markStaleByAsset(asset.tag) : 0
     return { asset, staleShots, rev }
+  }
+
+  // ── 확인 질문 (.conti/review.json) ─────────────────────────────────────────
+
+  async listReview(): Promise<ReviewItem[]> {
+    const p = join(this.root, PROJECT_DIRS.state, 'review.json')
+    if (!(await exists(p))) return []
+    try {
+      return z.array(ReviewItem).parse(JSON.parse(await readText(p)))
+    } catch {
+      return []
+    }
+  }
+
+  private async saveReview(items: ReviewItem[]) {
+    await writeAtomic(join(this.root, PROJECT_DIRS.state, 'review.json'), JSON.stringify(items, null, 2) + '\n')
+    this.emit({ type: 'review' })
+  }
+
+  /** AI 가 질문을 남긴다. 같은 에셋·같은 질문이 아직 열려 있으면 새로 쓰지 않고 바꾼다 */
+  async addReview(input: Array<Omit<ReviewItem, 'id' | 'createdAt' | 'status'>>): Promise<ReviewItem[]> {
+    const items = await this.listReview()
+    const out: ReviewItem[] = []
+    for (const q of input) {
+      const same = items.find((x) => x.status === 'open' && x.question === q.question && x.tag === q.tag && x.seq === q.seq)
+      const item = ReviewItem.parse({ ...same, ...q, id: same?.id ?? randomUUID(), createdAt: same?.createdAt ?? Date.now(), status: 'open' })
+      if (same) items[items.indexOf(same)] = item
+      else items.push(item)
+      out.push(item)
+    }
+    await this.saveReview(items)
+    return out
+  }
+
+  /**
+   * 답한다: ok = 지금 임시값으로 확정 / option = 그 선택지의 변경을 바로 적용 / text = 직접 쓴 답 (반영은 AI 가 — 호출자가 넘긴다).
+   * 선택지의 에셋 변경은 사람이 고친 것으로 히스토리에 남고, 외형이 바뀌면 그 에셋이 나오는 콘티는 재생성 필요가 된다.
+   */
+  async resolveReview(id: string, choice: { ok: true } | { option: number } | { text: string }): Promise<{ item: ReviewItem; staleShots: number }> {
+    const items = await this.listReview()
+    const i = items.findIndex((x) => x.id === id)
+    if (i === -1) throw new Error('확인 질문이 없습니다')
+    const item = items[i]
+    let staleShots = 0
+    if ('option' in choice) {
+      const opt = item.options[choice.option]
+      if (!opt) throw new Error('선택지가 없습니다')
+      staleShots = await this.applyReview(item, opt.apply)
+      items[i] = { ...item, status: 'applied', answer: opt.label, resolvedAt: Date.now() }
+    } else if ('text' in choice) {
+      items[i] = { ...item, status: 'answered', answer: choice.text.trim(), resolvedAt: Date.now() }
+    } else {
+      items[i] = { ...item, status: 'ok', answer: item.current, resolvedAt: Date.now() }
+    }
+    await this.saveReview(items)
+    return { item: items[i], staleShots }
+  }
+
+  private async applyReview(item: ReviewItem, apply?: ReviewApply): Promise<number> {
+    if (!apply) return 0
+    let stale = 0
+    const ep = item.ep ?? (item.seq ? this.sequences.get(item.seq)?.ep : undefined) ?? 'EP01'
+    for (const a of apply.assets ?? []) {
+      const hit = (await this.listAssets(ep)).assets.find((x) => x.tag === a.tag)
+      if (!hit) throw new Error(`에셋이 없습니다: ${a.tag}`)
+      stale += (await this.patchAsset(ep, hit.id, a.patch as Partial<Asset>, { note: `확인 질문: ${item.question.slice(0, 40)}` })).staleShots
+    }
+    const p = apply.project
+    if (p && (p.style || p.look || p.world)) {
+      const cur = this.project
+      await this.updateProject({
+        style: p.style ? { ...cur.style, ...p.style } : cur.style,
+        look: p.look ? { ...cur.look, ...p.look } : cur.look,
+        world: p.world ? { ...cur.world, ...p.world } : cur.world,
+      } as Partial<Project>)
+    }
+    return stale
   }
 
   // ── 에셋 수정 히스토리 · 씬 연결 · 복제 ──────────────────────────────────
@@ -464,6 +544,7 @@ export type StoreEvent =
   | { type: 'project'; project: Project }
   | { type: 'sequence'; sequence: Sequence }
   | { type: 'assets'; ep: string; assets: EpisodeAssets }
+  | { type: 'review' }
 
 export async function readJsonIfExists<T>(path: string): Promise<T | null> {
   try {

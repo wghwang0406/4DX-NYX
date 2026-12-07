@@ -13,13 +13,17 @@ export const projectTools = [
   }),
   defineTool({
     name: 'project_update',
-    description: '프로젝트의 title / world / style / defaults 만 부분 갱신한다 (깊은 병합은 안 함 — 객체는 통째로).',
+    description: '프로젝트의 title / world / style / look / defaults 만 부분 갱신한다 (객체 안은 준 키만 바뀐다). look 은 사용자가 앞단에서 정한 룩이라(look.confirmed) 사용자가 바꾸라고 할 때만 고친다.',
     input: {
       patch: z.object({
         title: z.string().optional(),
         world: z.object({ eraKo: z.string(), settingKo: z.string(), toneKo: z.string() }).partial().optional(),
         style: z
           .object({ anchorEn: z.string(), contiSketchEn: z.string(), contiCinematicEn: z.string(), paletteEn: z.string() })
+          .partial()
+          .optional(),
+        look: z
+          .object({ mode: z.enum(['conti', 'look']), style: z.enum(['live', 'anime', '3d', 'custom']), customEn: z.string(), customKo: z.string(), resolution: z.enum(['1k', '2k', '4k']) })
           .partial()
           .optional(),
         defaults: z
@@ -40,6 +44,7 @@ export const projectTools = [
         ...(patch.title != null ? { title: patch.title } : {}),
         ...(patch.world ? { world: { ...cur.world, ...patch.world } } : {}),
         ...(patch.style ? { style: { ...cur.style, ...patch.style } } : {}),
+        ...(patch.look ? { look: { ...cur.look, ...patch.look } } : {}),
         ...(patch.defaults ? { defaults: { ...cur.defaults, ...patch.defaults } } : {}),
       })
       return ok({ ok: true, rev: next.rev })

@@ -82,7 +82,7 @@ function createWindow(): BrowserWindow {
     if (process.env.CONTI_LAB) query.lab = '1'
     if (process.env.CONTI_EXPAND) query.expand = '1' // 캡처용: 에셋 카드 모두 펼침
     if (process.env.CONTI_VIEW) query.view = process.env.CONTI_VIEW // 캡처용: 에셋 이미지 크게 보기 (@태그:뷰)
-    if (process.env.CONTI_E2E_ASSET_SEQS) Object.assign(query, { nav: 'Assets' })
+    if (process.env.CONTI_E2E_ASSET_SEQS || process.env.CONTI_E2E_REVIEW) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_ASSET_EDIT) Object.assign(query, { nav: 'Assets' }) // 에셋 화면 (카드는 접힌 채로 시작)
     if (process.env.CONTI_VIDEO_UI) query.video = '1'
     if (process.env.CONTI_SETTINGS) query.settings = process.env.CONTI_SETTINGS
@@ -259,6 +259,40 @@ function createWindow(): BrowserWindow {
           await snap('asset_saved')
         } catch (e) {
           r.error = String((e as Error).stack ?? e)
+        }
+        await writeFile(out, JSON.stringify(r, null, 2))
+        app.quit()
+      }, 2500)
+    })
+  } else if (process.env.CONTI_E2E_REVIEW) {
+    // 확인 질문: 에셋 화면에 뜨는지 / 선택지 → 바로 적용(project.look) / 이대로 OK / 처리함 목록. 결과는 CONTI_E2E_OUT
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-review.json'
+        const shots = process.env.CONTI_E2E_SHOTDIR
+        const js = (c: string) => win.webContents.executeJavaScript(c)
+        const wait = (ms: number) => new Promise((res) => setTimeout(res, ms))
+        const r: Record<string, unknown> = {}
+        const snap = async (name: string) => shots && writeFile(join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG())
+        try {
+          for (let i = 0; i < 40 && !(await js(`!!document.querySelector('[data-testid=review-panel]')`)); i++) await wait(250)
+          r.before = await js(`[...document.querySelectorAll('[data-review]')].map(e => e.dataset.review)`)
+          await snap('review-open')
+          // 스타일 질문의 선택지(애니) → 바로 적용
+          await js(`[...document.querySelectorAll('[data-testid=review-option]')].find(b => b.textContent.trim() === '애니')?.click()`)
+          await wait(800)
+          // 붕대 질문 → 이대로 OK
+          await js(`document.querySelector('[data-review="@의현_underwater"] [data-testid=review-ok]')?.click()`)
+          await wait(800)
+          r.after = await js(`[...document.querySelectorAll('[data-review]')].map(e => e.dataset.review)`)
+          r.header = await js(`document.querySelector('[data-testid=review-panel]')?.textContent.slice(0, 120)`)
+          const { readFile } = await import('node:fs/promises')
+          const root = ipcHandle!.currentRoot()!
+          r.look = JSON.parse(await readFile(join(root, '.conti/project.json'), 'utf8')).look
+          r.review = (JSON.parse(await readFile(join(root, '.conti/review.json'), 'utf8')) as Array<{ status: string; answer?: string }>).map((x) => `${x.status}:${x.answer ?? ''}`)
+          await snap('review-done')
+        } catch (e) {
+          r.error = String(e)
         }
         await writeFile(out, JSON.stringify(r, null, 2))
         app.quit()

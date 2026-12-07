@@ -6,7 +6,7 @@ description: |
   승인되면 assets_generate로 시트 생성을 요청한다(유료 → 승인 카드).
   Use when: "에셋 추출", "세계관 분석", "등장인물 뽑아줘", "소스 분석", "셋업", "conti-setup",
   "캐릭터 시트 만들어", "에셋 생성".
-allowed-tools: mcp__conti__project_get, mcp__conti__project_update, mcp__conti__sequence_list, mcp__conti__scene_get, mcp__conti__assets_list, mcp__conti__assets_upsert, mcp__conti__assets_generate, mcp__conti__soulid_create, mcp__conti__spec_toc, mcp__conti__spec_get, mcp__conti__ui_focus
+allowed-tools: mcp__conti__review_ask, mcp__conti__review_list, mcp__conti__project_get, mcp__conti__project_update, mcp__conti__sequence_list, mcp__conti__scene_get, mcp__conti__assets_list, mcp__conti__assets_upsert, mcp__conti__assets_generate, mcp__conti__soulid_create, mcp__conti__spec_toc, mcp__conti__spec_get, mcp__conti__ui_focus
 ---
 
 # conti-setup — 세계관·에셋 추출
@@ -44,7 +44,7 @@ spec_get {"spec":"acting","sections":["6-the-character-acting-master-profile","7
 project_update {"world":{"eraKo":"2020년대 현재","settingKo":"군산 외곽 항구도시, 겨울","toneKo":"건조한 범죄 드라마, 차가운 청회색"}}
 ```
 
-`project.style`이 비어 있으면 **묻는다** — 스타일 앵커는 프로젝트 상수라 임의로 채우지 않는다. 브랜드명(Pixar/Disney)은 쓰지 않고 묘사형 문장으로 제안한다.
+그림 스타일은 사용자가 앞단(Sources 첫 카드)에서 정한 `project.look`(mode 콘티/룩, style 실사·애니·3D·직접 입력, `look.confirmed`)을 따른다. **`look.confirmed`가 true면 스타일을 묻지 않는다.** false이고 `project.style`도 비어 있을 때만 `review_ask`로 묻는다(선택지 apply 에 `project.look`). 브랜드명(Pixar/Disney)은 쓰지 않고 묘사형 문장으로 제안한다.
 
 ## Step 4 — 에셋 추출 규칙
 
@@ -109,6 +109,11 @@ assets_upsert {"ep":"EP01","asset":{"tag":"@prop_권총","kind":"prop","state":"
 
 분류·목록을 고치거나 추가·삭제할 게 있으면 말씀하세요. 확정되면 "에셋 생성"으로 시트를 요청합니다.
 ```
+
+**확인이 필요한 것(원문에 없는 정체·외형, 애매한 분류, 같은 물건인지 등)은 채팅에 번호 목록으로만 쓰지 말고 `review_ask`로 남긴다** — 앱의 에셋 화면에 "확인 필요"로 떠서 사용자가 [이대로 OK]·선택지·직접 답하기로 바로 처리한다.
+- 항목마다 `question`(한 줄), `current`(지금 임시로 정한 값), `options` 2~3개. 선택지의 `apply.assets[{tag, patch}]`는 **영문 필드**(anchorEn 등)와 nameKo/state 로 쓴다 — 고르면 바로 저장되므로 완성된 문장이어야 한다.
+- 예: `{"tag":"@여인_underwater","question":"S01 의 여인은 누구인가요?","current":"이름 없는 21세 여인, 긴 흑발, 흰 저고리","options":[{"label":"이후 씬의 해수","apply":{"assets":[{"tag":"@여인_underwater","patch":{"nameKo":"해수(바닷속)","anchorEn":"28yo lean Korean woman, …, fully submerged. 100% matches the reference."}}]}}]}`
+- 채팅에는 "확인 필요 N개를 에셋 화면에 남겼습니다" 정도만 쓴다. 사용자가 직접 쓴 답(`review_list`의 answered)은 그대로 반영한다.
 
 여기서 **반드시 멈춘다.** 유료 도구를 호출하지 않는다.
 

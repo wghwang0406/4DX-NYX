@@ -235,6 +235,21 @@ export const Project = z.object({
       imageEngine: z.enum(['higgsfield', 'codex']).default('higgsfield'),
     })
     .default({ aspect: '16:9', contiStyle: 'sketch', quality: 'high', autoApproveCount: 0, dailyCap: 200, imageEngine: 'higgsfield' }),
+  /**
+   * 룩 — 앞단에서 정하는 그림의 모양. mode: 콘티(흑백 스케치) / 룩(아래 style 로 그린 컷).
+   * style: 실사 / 애니 / 3D / 직접 입력(customEn). 화면비는 defaults.aspect, 해상도는 resolution.
+   */
+  look: z
+    .object({
+      mode: z.enum(['conti', 'look']).default('conti'),
+      style: z.enum(['live', 'anime', '3d', 'custom']).default('live'),
+      customEn: z.string().default(''),
+      customKo: z.string().default(''),
+      resolution: z.enum(['1k', '2k', '4k']).default('2k'),
+      /** 앞단 설정을 한 번이라도 확정했는지 — 안 했으면 Sources 첫 카드가 열려 있다 */
+      confirmed: z.boolean().default(false),
+    })
+    .default({ mode: 'conti', style: 'live', customEn: '', customKo: '', resolution: '2k', confirmed: false }),
   layoutTemplateId: z.string().default('placeholder-a4-6up'),
   // 시퀀스 → 에피소드 매핑 (config.md Episode Mapping 과 동일)
   episodeMap: z.record(SeqId, EpId).default({}),

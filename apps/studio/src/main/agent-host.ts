@@ -65,7 +65,7 @@ export class AgentHost {
   ) {}
 
   /** 작업 버튼으로 연 스레드 — 끝나면 알림 */
-  private tasks = new Map<string, { task: 'setup' | 'breakdown'; seq?: string }>()
+  private tasks = new Map<string, { task: 'setup' | 'breakdown' | 'review'; seq?: string; label?: string }>()
 
   /** 번들 위치: 개발 중엔 저장소의 agent-bundle, 패키징 후엔 resources/agent-bundle */
   bundleDir(): string {
@@ -536,16 +536,38 @@ export class AgentHost {
     return { threadId: info.id }
   }
 
+  /** 확인 질문에 사용자가 직접 쓴 답 — AI 가 그대로 반영한다 (headless 1회, 끝나면 알림) */
+  async answerReview(item: { question: string; current: string; answer?: string; tag?: string; seq?: string; ep?: string }): Promise<{ threadId: string }> {
+    const kind = (await pickAvailable('claude')) ?? (await pickAvailable('codex'))
+    if (!kind) throw new Error('로그인된 AI CLI 가 없습니다 (claude 또는 codex)')
+    const info = await this.open({ agent: kind, seq: item.seq, mode: 'task' })
+    this.tasks.set(info.id, { task: 'review', seq: item.seq, label: item.question.slice(0, 30) })
+    const prompt = [
+      '사용자가 확인 질문에 직접 답했습니다. 이 답대로 반영하고(에셋은 assets_upsert 로 영문 필드를, 프로젝트는 project_update 로), 무엇을 바꿨는지 두세 줄로 보고해 주세요.',
+      `질문: ${item.question}${item.tag ? ` (${item.tag})` : ''}`,
+      `지금 임시값: ${item.current}`,
+      `사용자 답: ${item.answer ?? ''}`,
+      item.ep ? `에피소드: ${item.ep}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n')
+    await this.send(info.id, prompt, { seq: item.seq })
+    return { threadId: info.id }
+  }
+
   /** 작업 버튼 스레드가 끝나면(또는 실패하면) 알림 한 번 */
   private taskDone(threadId: string, error?: string) {
     const t = this.tasks.get(threadId)
     if (!t) return
     this.tasks.delete(threadId)
-    const what = t.task === 'setup' ? `에셋 추출${t.seq ? ` (${t.seq})` : ''}` : `샷 분해${t.seq ? ` (${t.seq})` : ''}`
+    const sfx = t.seq ? ` (${t.seq})` : ''
+    const what = t.task === 'setup' ? `에셋 추출${sfx}` : t.task === 'breakdown' ? `샷 분해${sfx}` : `답 반영 — ${t.label ?? ''}`
+    const nav = t.task === 'breakdown' ? 'Shots' : 'Assets'
+    const done = t.task === 'setup' ? '확인할 것이 있으면 에셋 화면의 "확인 필요"에 있습니다' : t.task === 'breakdown' ? '샷 표에서 초안을 확인하세요' : '에셋 화면에서 바뀐 내용을 확인하세요'
     void this.services.notify?.push(
       error
-        ? { level: 'fail', title: `${what} 실패`, lines: [error], target: { nav: t.task === 'setup' ? 'Assets' : 'Shots', seq: t.seq }, root: this.store.root }
-        : { level: 'ok', title: `${what} 끝`, lines: [t.task === 'setup' ? '확인할 것이 있으면 에셋 화면의 "확인 필요"에 있습니다' : '샷 표에서 초안을 확인하세요'], target: { nav: t.task === 'setup' ? 'Assets' : 'Shots', seq: t.seq }, root: this.store.root },
+        ? { level: 'fail', title: `${what} 실패`, lines: [error], target: { nav, seq: t.seq }, root: this.store.root }
+        : { level: 'ok', title: `${what} 끝`, lines: [done], target: { nav, seq: t.seq }, root: this.store.root },
     )
   }
 

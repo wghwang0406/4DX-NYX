@@ -46,6 +46,10 @@ const api: Api = {
     unlink: (ep, id, seq) => invoke('assets:unlink', ep, id, seq),
     copy: (ep, id, seq, init) => invoke('assets:copy', ep, id, seq, init),
   },
+  review: {
+    list: () => invoke('review:list'),
+    resolve: (id, choice) => invoke('review:resolve', id, choice),
+  },
   md: {
     pending: () => invoke('md:pending'),
     accept: (rel) => invoke('md:accept', rel),

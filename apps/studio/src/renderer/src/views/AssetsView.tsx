@@ -7,6 +7,7 @@ import AssetViewer from '../components/AssetViewer'
 import AssetKoView from '../components/AssetKoView'
 import AssetHistory from '../components/AssetHistory'
 import AssetImport, { AssetCopyForm } from '../components/AssetImport'
+import ReviewPanel from '../components/ReviewPanel'
 import type { KoChange } from '../../../shared/ipc'
 
 const KIND_LABEL = { char: '등장체', loc: '배경', prop: '소품' } as const
@@ -224,6 +225,7 @@ export default function AssetsView() {
           )}
         </div>
       )}
+      <ReviewPanel area="assets" seq={scoped} ep={ep} />
       {notice && (
         <div data-testid="assets-notice" className="flex items-center justify-between rounded-md border border-accent/40 bg-accent/10 px-3 py-2 text-[12px]">
           <span>{notice}</span>

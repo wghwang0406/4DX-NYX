@@ -42,6 +42,8 @@ async function connect(tok: string): Promise<Client> {
   return c
 }
 
+let theStore: ProjectStore
+
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'conti-mcp-'))
   bundleDir = await mkdtemp(join(tmpdir(), 'conti-bundle-'))
@@ -51,6 +53,7 @@ beforeAll(async () => {
     '# Lira\n\nintro line\n\n## Character sheet\n\nThree studio photographs of the same person.\n\n## Location\n\nWide establishing.\n',
   )
   const store = await ProjectStore.create(root, { code: 'TST', title: '테스트' })
+  theStore = store
   await writeFile(join(root, 'sources', 'scene.txt'), SCENE)
   await mkdir(join(root, 'img'), { recursive: true })
   await writeFile(join(root, 'img', 'a.png'), Buffer.from(PNG_1x1, 'base64'))
@@ -277,6 +280,35 @@ describe('assets', () => {
     await call('assets_upsert', { ep: 'EP02', asset: { tag: '@민', kind: 'char', nameKo: '민', masterProfileKo: '민 역의 연기. 말수가 적다.' } })
     a = json(await call('assets_get', { ep: 'EP02', idOrTag: '@민' }))
     expect(st(a)).toMatchObject({ masterProfileEn: 'koNewer' })
+  })
+
+  it('review_ask leaves questions the app can resolve: OK / option applies at once / free text for the AI', async () => {
+    await call('assets_upsert', { ep: 'EP04', asset: { tag: '@여인', kind: 'char', nameKo: '여인', anchorEn: '21yo woman, long black hair.', usedIn: ['S01'] } })
+    const r = json(
+      await call('review_ask', {
+        ep: 'EP04',
+        seq: 'S01',
+        items: [
+          { tag: '@여인', question: '여인은 누구인가요?', current: '이름 없는 21세 여인', options: [{ label: '해수', apply: { assets: [{ tag: '@여인', patch: { nameKo: '해수', anchorEn: '28yo lean Korean woman.' } }] } }] },
+          { tag: '@의현', question: '의현의 붕대를 넣을까요?', current: '넣지 않음' },
+          { question: '그림 스타일?', current: '미정', options: [{ label: '애니', apply: { project: { look: { mode: 'look', style: 'anime' } } } }] },
+        ],
+      }),
+    )
+    expect(r.ids).toHaveLength(3)
+    // 같은 질문을 다시 남기면 바꿔 쓴다
+    await call('review_ask', { ep: 'EP04', seq: 'S01', items: [{ tag: '@의현', question: '의현의 붕대를 넣을까요?', current: '오른팔에 붕대' }] })
+    expect((await theStore.listReview()).filter((x) => x.ep === 'EP04')).toHaveLength(3)
+    const [q1, q2, q3] = r.ids as string[]
+    await theStore.resolveReview(q1, { option: 0 })
+    const a = (await theStore.listAssets('EP04')).assets.find((x) => x.tag === '@여인')!
+    expect(a).toMatchObject({ nameKo: '해수', anchorEn: '28yo lean Korean woman.' })
+    expect((await theStore.assetHistory('EP04', a.id))[0].by).toBe('user')
+    await theStore.resolveReview(q2, { ok: true })
+    await theStore.resolveReview(q3, { option: 0 })
+    expect(theStore.getProject().look).toMatchObject({ mode: 'look', style: 'anime' })
+    const list = json(await call('review_list', { status: 'resolved' })) as Array<{ status: string; answer: string }>
+    expect(list.filter((x) => ['해수', '오른팔에 붕대', '애니'].includes(x.answer)).map((x) => x.status).sort()).toEqual(['applied', 'applied', 'ok'])
   })
 
   it('usedIn merges: extracting S41 after S01 keeps the S01 mark', async () => {

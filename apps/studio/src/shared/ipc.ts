@@ -1,5 +1,5 @@
 // 메인 ↔ 렌더러 계약. 양쪽이 이 타입만 본다.
-import type { Annotation, Asset, AssetHistoryEntry, KoPairEn, Project, Sequence, Shot } from '@conti/domain'
+import type { Annotation, Asset, AssetHistoryEntry, KoPairEn, Project, ReviewItem, Sequence, Shot } from '@conti/domain'
 import type { SceneChunk } from '@conti/screenplay'
 
 export interface ToolStatus {
@@ -101,6 +101,11 @@ export interface Api {
     /** 복제해서 변형 — 새 태그의 에셋. replaceInSeq 면 이 씬 샷 태그도 새 에셋으로 */
     copy(ep: string, id: string, seq: string, init: { tag: string; nameKo: string; replaceInSeq?: boolean }): Promise<{ id: string; tag: string; retagged: number }>
   }
+  review: {
+    list(): Promise<ReviewItem[]>
+    /** ok = 지금 임시값으로 확정 / option = 선택지 바로 적용 / text = 직접 쓴 답을 AI 가 반영 */
+    resolve(id: string, choice: { ok: true } | { option: number } | { text: string }): Promise<{ staleShots: number }>
+  }
   md: {
     pending(): Promise<PendingChangeView[]>
     accept(rel: string): Promise<void>
@@ -131,4 +136,4 @@ export interface KoChange {
   undo: { ko: string; en: string; entry: { en: string; ko: string } | null }
 }
 
-export type StoreChange = { type: 'project' } | { type: 'sequence'; seq: string } | { type: 'assets'; ep: string } | { type: 'md-pending'; count: number }
+export type StoreChange = { type: 'project' } | { type: 'sequence'; seq: string } | { type: 'assets'; ep: string } | { type: 'review' } | { type: 'md-pending'; count: number }
