@@ -9,7 +9,7 @@ interface Props {
   selectedShot: string | null
 }
 
-const SOURCE_LABEL: Record<string, string> = { generated: '생성', video_frame: '원본 프레임', restyle: '다시 그리기', edit: '수정', upload: '업로드' }
+const SOURCE_LABEL: Record<string, string> = { generated: '생성', video_frame: '원본 프레임', restyle: '다시 그리기', edit: '수정', upload: '업로드', look: '룩 그대로' }
 
 /** 선택한 컷의 콘티 버전 기록 + 재생성 버튼. 버전 전환은 크레딧 0, 재생성은 승인 카드를 거친다. */
 export default function VersionsBar({ sequence, selectedShot }: Props) {

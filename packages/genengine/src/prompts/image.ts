@@ -8,7 +8,7 @@
 //   Clean plate with no lettering: unmarked surfaces, no subtitles, no watermarks, no storyboard annotations.
 // 쓰지 않는 것: 캐릭터 외형(시트가 담당), 위치·포즈·행동(콘티가 담당), 씬 설명·대사, 스타일 문장 직접(프로젝트 상수에서), 화면비.
 import type { Asset, Project, Shot } from '@conti/domain'
-import { DEFAULT_CINEMATIC_STYLE, type BuiltPrompt } from './conti'
+import { DEFAULT_CINEMATIC_STYLE, lookStyleLine, type BuiltPrompt } from './conti'
 import { lintPrompt } from './lint'
 
 export type ImageRefRole = 'char' | 'loc' | 'background' | 'prop' | 'conti'
@@ -51,6 +51,7 @@ const sentence = (s: string) => (s ? (/[.!?]$/.test(s) ? s : `${s}.`) : '')
 
 /** 최종 이미지 룩 = 프로젝트 스타일 앵커(Projectprompt). 없으면 시네마틱 콘티 문구 → 기본값 (스킬: DETECTED_STYLE 폴백). */
 export function finalStyleLine(project: Project): string {
+  if (project.look?.confirmed) return lookStyleLine(project)
   return clean(project.style.anchorEn) || clean(project.style.contiCinematicEn) || DEFAULT_CINEMATIC_STYLE
 }
 

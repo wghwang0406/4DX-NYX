@@ -17,6 +17,7 @@ import { Notifier, CreditsService } from './notify'
 import { RealHiggsfieldCli } from '@conti/genengine'
 import { buildMenu } from './menu'
 import type { ExportKind } from '../shared/layout-ipc'
+import type { LookPatch } from '../shared/ipc'
 import type { AuthTool, LoginOptions } from '../shared/auth-ipc'
 
 let store: ProjectStore | null = null
@@ -173,11 +174,30 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
     if (patch.contiStyle === 'sketch' || patch.contiStyle === 'cinematic') next.contiStyle = patch.contiStyle
     return s.updateProject({ defaults: next })
   })
+  // 앞단 포맷·룩 — 화면비(defaults.aspect)·해상도·콘티/룩·스타일. 룩 모드면 콘티 그림체도 cinematic 으로 맞춘다.
+  // 직접 입력 스타일(한국어)은 AI 가 생성용 영문 한 문장으로 옮긴다 (텍스트만)
+  ipcMain.handle('project:setLook', async (_e, patch: LookPatch) => {
+    const s = requireStore()
+    const cur = s.getProject()
+    const look = { ...cur.look }
+    if (patch.mode === 'conti' || patch.mode === 'look') look.mode = patch.mode
+    if (patch.style && ['live', 'anime', '3d', 'custom'].includes(patch.style)) look.style = patch.style
+    if (patch.resolution && ['1k', '2k', '4k'].includes(patch.resolution)) look.resolution = patch.resolution
+    if (patch.confirmed != null) look.confirmed = patch.confirmed
+    if (patch.customKo != null && patch.customKo.trim() !== look.customKo) {
+      look.customKo = patch.customKo.trim()
+      look.customEn = look.customKo ? await requireHost().styleToEn(look.customKo) : ''
+    }
+    const defaults = { ...cur.defaults, contiStyle: look.mode === 'look' ? ('cinematic' as const) : ('sketch' as const) }
+    if (patch.aspect && /^\d+:\d+$/.test(patch.aspect)) defaults.aspect = patch.aspect
+    return s.updateProject({ look, defaults })
+  })
   ipcMain.handle('project:recent', () => loadRecent())
 
   ipcMain.handle('sequence:list', () => requireStore().listSequences())
   ipcMain.handle('sequence:get', (_e, seq: string) => requireStore().getSequence(seq) ?? null)
   ipcMain.handle('sequence:updateShot', (_e, seq: string, shotId: string, patch) => requireStore().updateShot(seq, shotId, patch))
+  ipcMain.handle('sequence:promoteLook', (_e, seq: string, shotNos: string[] | 'all', force?: boolean) => requireStore().promoteLookToImage(seq, shotNos, force))
   ipcMain.handle('sequence:setCurrentVersion', (_e, seq: string, shotId: string, versionId: string, stage: 'conti' | 'image' = 'conti') => {
     const s = requireStore()
     const q = s.getSequence(seq)

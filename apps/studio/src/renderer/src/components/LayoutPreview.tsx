@@ -12,6 +12,8 @@ interface Props {
   sample?: boolean
   /** 제목줄 오른쪽에 붙일 것 */
   extra?: React.ReactNode
+  /** 시트의 샷 번호를 누르면 (수정 창) */
+  onOpenShot?: (no: string) => void
   title?: string
   className?: string
 }
@@ -23,7 +25,9 @@ const GAP_MM = 8
  * 실제 템플릿 렌더 미리보기 — main 이 Handlebars 로 만든 HTML 을 srcdoc iframe 에 넣는다.
  * PDF 출력과 같은 HTML·폰트라 화면에서 본 그대로 나온다. 패널 클릭 = 샷 선택.
  */
-export default function LayoutPreview({ seq, selectedShot, onSelect, mode, templateId, sample, extra, title = '콘티 시트 미리보기', className = '' }: Props) {
+export default function LayoutPreview({ seq, selectedShot, onSelect, onOpenShot, mode, templateId, sample, extra, title = '콘티 시트 미리보기', className = '' }: Props) {
+  const onOpenRef = useRef(onOpenShot)
+  onOpenRef.current = onOpenShot
   const [r, setR] = useState<LayoutRenderResult | null>(null)
   const [box, setBox] = useState({ w: 0, h: 0 })
   const [page, setPage] = useState(0)
@@ -86,12 +90,15 @@ export default function LayoutPreview({ seq, selectedShot, onSelect, mode, templ
       doc.addEventListener('click', (e) => {
         const cell = (e.target as Element).closest?.('[data-shot]')
         const no = cell?.getAttribute('data-shot')
-        if (no) onSelectRef.current?.(no)
+        if (!no) return
+        onSelectRef.current?.(no)
+        // 샷 번호를 누르면 수정 창
+        if ((e.target as Element).closest?.('.no') && onOpenRef.current) onOpenRef.current(no)
       })
     }
     const sel = selectedShot ? `.cell[data-shot="${selectedShot}"]{outline:1.1mm solid #5b7cfa;outline-offset:0.4mm}` : ''
     const single = mode === 'single' ? `body{background:transparent!important;overflow:hidden}.page{margin:0!important;box-shadow:none!important}` : `body{overflow:hidden}`
-    st.textContent = `${single}.cell[data-shot]{cursor:pointer}.cell[data-shot]:hover{outline:0.6mm solid rgba(91,124,250,.5)}${sel}`
+    st.textContent = `${single}.cell[data-shot]{cursor:pointer}.cell[data-shot]:hover{outline:0.6mm solid rgba(91,124,250,.5)}.cell[data-shot] .no:hover{text-decoration:underline;color:#5b7cfa}${sel}`
     if (mode === 'single') {
       const pg = doc.querySelectorAll('.page')[page] as HTMLElement | undefined
       frame.current?.contentWindow?.scrollTo(0, pg?.offsetTop ?? 0)

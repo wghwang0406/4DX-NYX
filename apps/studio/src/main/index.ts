@@ -83,6 +83,7 @@ function createWindow(): BrowserWindow {
     if (process.env.CONTI_EXPAND) query.expand = '1' // 캡처용: 에셋 카드 모두 펼침
     if (process.env.CONTI_VIEW) query.view = process.env.CONTI_VIEW // 캡처용: 에셋 이미지 크게 보기 (@태그:뷰)
     if (process.env.CONTI_E2E_ASSET_SEQS || process.env.CONTI_E2E_REVIEW) Object.assign(query, { nav: 'Assets' })
+    if (process.env.CONTI_E2E_LOOK) Object.assign(query, { nav: 'Sources' })
     if (process.env.CONTI_E2E_ASSET_EDIT) Object.assign(query, { nav: 'Assets' }) // 에셋 화면 (카드는 접힌 채로 시작)
     if (process.env.CONTI_VIDEO_UI) query.video = '1'
     if (process.env.CONTI_SETTINGS) query.settings = process.env.CONTI_SETTINGS
@@ -257,6 +258,83 @@ function createWindow(): BrowserWindow {
           await until(`(document.querySelector('[data-testid=name-text]')?.textContent ?? '') === '해수(형사)'`, 4000)
           r.name = await text('[data-testid=name-text]')
           await snap('asset_saved')
+        } catch (e) {
+          r.error = String((e as Error).stack ?? e)
+        }
+        await writeFile(out, JSON.stringify(r, null, 2))
+        app.quit()
+      }, 2500)
+    })
+  } else if (process.env.CONTI_E2E_LOOK) {
+    // 포맷·룩: Sources 첫 카드에서 화면비·해상도·룩·스타일(직접 입력 포함) → 확정 / Look 화면 머리·시트 제목 / 시트 샷 번호 → 수정 창 / Images 룩 그대로 최종으로
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-look.json'
+        const shots = process.env.CONTI_E2E_SHOTDIR
+        const js = (c: string) => win.webContents.executeJavaScript(c)
+        const wait = (ms: number) => new Promise((res) => setTimeout(res, ms))
+        const until = async (cond: string, ms: number) => {
+          for (let t = 0; t < ms; t += 200) {
+            if (await js(cond)) return true
+            await wait(200)
+          }
+          return false
+        }
+        const snap = async (name: string) => shots && writeFile(join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG())
+        const click = (sel: string) => js(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b) return false; b.click(); return true })()`)
+        const { readFile } = await import('node:fs/promises')
+        const proj = async () => JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/project.json'), 'utf8'))
+        const r: Record<string, unknown> = {}
+        try {
+          await until(`!!document.querySelector('[data-testid=look-settings]')`, 8000)
+          r.cardOpen = await js(`!!document.querySelector('[data-testid=look-confirm]')`)
+          for (const sel of ['[data-look-aspect="21:9"]', '[data-look-res="4k"]', '[data-look-mode="look"]', '[data-look-style="custom"]']) {
+            await click(sel)
+            await wait(500)
+          }
+          await until(`!!document.querySelector('[data-testid=look-custom]')`, 2000)
+          await js(`(() => { const el = document.querySelector('[data-testid=look-custom]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '거친 목탄 느와르'); el.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
+          await wait(200)
+          await click('[data-testid=look-custom-save]')
+          await wait(1200)
+          await snap('look-card')
+          await click('[data-testid=look-confirm]')
+          await wait(600)
+          const p = await proj()
+          r.saved = { look: p.look, aspect: p.defaults.aspect, contiStyle: p.defaults.contiStyle }
+          r.summary = await js(`document.querySelector('[data-testid=look-settings]')?.textContent.slice(0, 80)`)
+          // Look 화면
+          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Look')?.click()`)
+          await until(`!!document.querySelector('[data-testid=look-bar]')`, 4000)
+          await js(`[...document.querySelectorAll('[data-seq-tab],header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
+          await wait(1500)
+          r.lookBar = await js(`document.querySelector('[data-testid=look-bar]')?.textContent.slice(0, 80)`)
+          r.sheetTitle = await js(`[...document.querySelectorAll('span')].find(s => s.textContent.startsWith('시트 미리보기'))?.textContent ?? null`)
+          // 시트의 샷 번호 누르기 → 수정 창
+          await until(`!!document.querySelector('iframe')?.contentDocument?.querySelector('.cell[data-shot] .no')`, 6000)
+          await js(`document.querySelector('iframe').contentDocument.querySelector('.cell[data-shot] .no').click()`)
+          r.modal = await until(`!!document.querySelector('[data-testid=shot-edit-modal]')`, 3000)
+          await wait(600)
+          await snap('look-modal')
+          r.modalTitle = await js(`document.querySelector('[data-testid=shot-edit-modal]')?.textContent.slice(0, 40)`)
+          await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
+          await wait(300)
+          r.modalClosed = !(await js(`!!document.querySelector('[data-testid=shot-edit-modal]')`))
+          await snap('look-view')
+          // 스타일 칩 바꾸기 (애니) → 프로젝트 반영
+          await click('[data-look-style="anime"]')
+          await wait(600)
+          r.afterChip = (await proj()).look.style
+          // Images — 룩 그대로 최종으로
+          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Images')?.click()`)
+          await until(`!!document.querySelector('[data-testid=promote-look]')`, 4000)
+          r.promoteLabel = await js(`document.querySelector('[data-testid=promote-look]').textContent`)
+          await click('[data-testid=promote-look]')
+          await wait(800)
+          const s41 = JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/episodes/EP01/sequences/S41.json'), 'utf8')) as { shots: Array<{ no: string; stages: { image: { status: string; currentVersionId?: string } }; panels: Array<{ versions: { image: Array<{ source: string; file: string }> } }> }> }
+          r.promoted = s41.shots.filter((x) => x.panels[0]?.versions.image.some((v) => v.source === 'look')).map((x) => x.no)
+          r.promoteAfter = await js(`document.querySelector('[data-testid=promote-look]').textContent`)
+          await snap('look-images')
         } catch (e) {
           r.error = String((e as Error).stack ?? e)
         }

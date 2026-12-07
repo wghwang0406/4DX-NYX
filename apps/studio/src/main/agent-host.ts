@@ -116,6 +116,7 @@ export class AgentHost {
           const inp = promptInput<Array<{ id: string; field: string; en: string }>>(req.prompt) ?? []
           return { data: { items: inp.map((x) => ({ id: x.id, field: x.field, ko: `[번역] ${x.en}` })) } }
         }
+        if ('styleEn' in props) return { data: { styleEn: `[fake] ${(/<<<STYLE\n([\s\S]*?)\nSTYLE>>>/.exec(req.prompt) ?? [])[1] ?? ''} style.` } }
         if ('checks' in props) return { data: { checks: [...req.prompt.matchAll(/- (\d{4}): generated image/g)].map((m) => ({ no: m[1], tag: '@?', ok: true })) } }
         const shots = [...req.prompt.matchAll(/- (\d{4}): storyboard = image \d+; listed size (\w+|\?); characters ([^;]*);/g)].map((m) => ({ no: m[1], shotSize: m[2] === '?' ? 'MS' : m[2], angleEn: 'eye-level', expressionEn: m[3] === 'none' ? '' : 'jaw set, a held blink', useConti: true, people: m[3] === 'none' ? 0 : m[3].split(',').length }))
         return { data: { shots, locationMapEn: /LOCATION MAP/.test(req.prompt) ? 'Camera at the road shoulder facing east; light from screen left.' : undefined } }
@@ -127,6 +128,20 @@ export class AgentHost {
       const r = await runStructured({ kind, cwd: this.store.root, prompt: req.prompt, images: req.images, schema: req.schema, timeoutMs: 240_000 })
       return { data: r.data }
     }) as unknown as RunAi
+  }
+
+  /** 앞단 룩 "직접 입력" — 한국어로 쓴 그림 스타일을 생성용 영문 스타일 문장 하나로 (텍스트만) */
+  async styleToEn(ko: string): Promise<string> {
+    const run = await this.aiRunner()
+    const prompt = [
+      'Rewrite this Korean description of a film/storyboard visual style as ONE English style sentence for an image model.',
+      'Describe the look itself (medium, line, color, light, texture). Positive phrasing, natural prose, no keyword stacks, no real artist, studio, film or brand names, no aspect ratio or resolution.',
+      '<<<STYLE',
+      ko.trim(),
+      'STYLE>>>',
+    ].join('\n')
+    const r = await run<{ styleEn: string }>({ prompt, images: [], schema: { type: 'object', properties: { styleEn: { type: 'string' } }, required: ['styleEn'] } })
+    return (r.data.styleEn ?? '').trim()
   }
 
   /** 에셋 카드 저장 전 — 고친 한글대로 영문을 다시 쓴다 (필드별 원문 규격). 텍스트만, 저장하지 않는다 */

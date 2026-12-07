@@ -215,6 +215,12 @@ describe('prompt assembly', () => {
     // 태그 없는 대사 컷은 화자 수로 인원을 센다 (빈 프레임이 되지 않게)
     const b3 = buildContiPrompt({ project, sequence: seq, shot: { ...seq.shots[2], characters: [] }, assets, style: 'sketch', refs: [] })
     expect(b3.text).toContain('Exactly one person in frame.')
+    // 앞단에서 룩을 확정하면 룩 컷·최종 이미지가 그 스타일을 쓴다 (스케치 콘티는 그대로)
+    const anime = { ...project, look: { ...project.look, mode: 'look' as const, style: 'anime' as const, confirmed: true } }
+    expect(buildContiPrompt({ project: anime, sequence: seq, shot: seq.shots[1], assets, style: 'cinematic', refs: [] }).text).toMatch(/^Hand-drawn 2D anime frame/)
+    expect(buildContiPrompt({ project: anime, sequence: seq, shot: seq.shots[1], assets, style: 'sketch', refs: [] }).text).toMatch(/^Rough storyboard sketch/)
+    const custom = { ...anime, look: { ...anime.look, style: 'custom' as const, customEn: 'Gritty charcoal noir illustration.' } }
+    expect(buildContiPrompt({ project: custom, sequence: seq, shot: seq.shots[1], assets, style: 'cinematic', refs: [] }).text).toMatch(/^Gritty charcoal noir illustration\./)
     expect(parseTags('["@해수","@prop_권총"]')).toEqual(['@해수', '@prop_권총'])
     expect(parseTags('@a, @b')).toEqual(['@a', '@b'])
   })

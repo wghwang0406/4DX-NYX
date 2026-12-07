@@ -6,6 +6,20 @@ import { lintPrompt } from './lint'
 export const DEFAULT_SKETCH_STYLE = 'Rough storyboard sketch, black and white pencil line art, minimal shading, monochrome.'
 export const DEFAULT_CINEMATIC_STYLE = 'Clean 3D CG animated film look, soft subsurface skin, rounded forms, cinematic still frame.'
 
+/** 앞단에서 고른 룩 (project.look.style) → 스타일 문장. 브랜드·작품명 없이 묘사형으로 */
+export const LOOK_STYLE_EN: Record<'live' | 'anime' | '3d', string> = {
+  live: 'Photorealistic live-action film still, natural skin and fabric texture, motivated practical lighting, true-to-life color, shallow cinematic depth.',
+  anime: 'Hand-drawn 2D anime frame, clean confident line art, cel-shaded flat color with soft gradient shadows, painted background, cinematic composition.',
+  '3d': DEFAULT_CINEMATIC_STYLE,
+}
+
+/** 룩 스타일 문장 — 직접 입력이면 그 영문, 아니면 고른 스타일 */
+export function lookStyleLine(project: Project): string {
+  const look = project.look
+  if (look?.style === 'custom') return clean(look.customEn) || LOOK_STYLE_EN.live
+  return LOOK_STYLE_EN[look?.style ?? 'live']
+}
+
 const SIZE_EN: Record<ShotSize, string> = {
   EWS: 'extreme wide shot',
   WS: 'wide shot',
@@ -52,6 +66,8 @@ const sentence = (s: string) => (s ? (/[.!?]$/.test(s) ? s : `${s}.`) : '')
 
 export function styleLineFor(project: Project, style: 'sketch' | 'cinematic'): string {
   if (style === 'sketch') return clean(project.style.contiSketchEn) || DEFAULT_SKETCH_STYLE
+  // 앞단에서 룩을 정했으면 그게 기준 (한 곳에서 고르면 룩 컷·최종 이미지가 같이 바뀐다)
+  if (project.look?.confirmed) return lookStyleLine(project)
   return clean(project.style.contiCinematicEn) || clean(project.style.anchorEn) || DEFAULT_CINEMATIC_STYLE
 }
 

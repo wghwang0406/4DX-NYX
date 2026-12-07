@@ -207,6 +207,29 @@ describe('ProjectStore.patchAsset (에셋 카드 직접 수정)', () => {
     expect(h.slice(0, 2).map((e) => `${e.by}:${e.action}`)).toEqual(['restore:restore', 'restore:restore'])
   })
 
+  it('promotes the current look frame to the final image stage (same file, no credits)', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'conti-promote-'))
+    const store = await ProjectStore.create(root, { code: 'TST', title: '테스트' })
+    const v = (id: string, n: number) => ({ id, n, stage: 'conti' as const, file: `EP01/Conti/S01/S01_0010_v${n}.png`, source: 'generated' as const, createdAt: n })
+    await store.upsertSequence({
+      seq: 'S01',
+      ep: 'EP01',
+      headingKo: '도로',
+      shots: [
+        { id: 'a', no: '0010', panels: [{ id: 'p', index: 0, annotations: [], versions: { conti: [v('c1', 1), v('c2', 2)], image: [] } }], stages: { conti: { status: 'review', currentVersionId: 'c1' } } },
+        { id: 'b', no: '0020' }, // 그림 없음 → 건너뜀
+      ] as never,
+    })
+    expect(await store.promoteLookToImage('S01', 'all')).toEqual(['0010'])
+    const sh = store.getSequence('S01')!.shots[0]
+    const img = sh.panels[0].versions.image[0]
+    expect(img).toMatchObject({ stage: 'image', source: 'look', file: 'EP01/Conti/S01/S01_0010_v1.png', parentId: 'c1', n: 1 })
+    expect(sh.stages.image).toMatchObject({ status: 'review', currentVersionId: img.id })
+    // 이미 최종 이미지가 있으면 force 일 때만
+    expect(await store.promoteLookToImage('S01', ['0010'])).toEqual([])
+    expect(await store.promoteLookToImage('S01', ['0010'], true)).toEqual(['0010'])
+  })
+
   it('concurrent view writes to one asset keep every version (mutateAsset is serialized)', async () => {
     const root = await mkdtemp(join(tmpdir(), 'conti-race-'))
     const store = await ProjectStore.create(root, { code: 'TST', title: '테스트' })

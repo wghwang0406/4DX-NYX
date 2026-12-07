@@ -4,7 +4,7 @@ import { ASSET_VIEWS, type Asset, type Version } from '@conti/domain'
 import { fileUrl } from '../data/adapters'
 
 const VIEW_LABEL: Record<string, string> = { sheet: '시트', front: '정면', back: '후면', face: '얼굴', wide: '와이드', '34': '3/4', top: '탑', detail: '디테일' }
-const SOURCE_LABEL: Record<string, string> = { generated: '생성', edit: '수정', restyle: '다시 그리기', video_frame: '원본 프레임', upload: '올림' }
+const SOURCE_LABEL: Record<string, string> = { generated: '생성', edit: '수정', restyle: '다시 그리기', video_frame: '원본 프레임', upload: '올림', look: '룩 그대로' }
 
 interface Props {
   asset: Asset

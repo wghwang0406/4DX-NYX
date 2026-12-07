@@ -64,6 +64,8 @@ export interface Api {
     busy(): Promise<{ jobs: number }>
     forgetRecent(root: string): Promise<Array<{ root: string; title: string; code: string; openedAt: number }>>
     setDefaults(patch: { imageEngine?: 'higgsfield' | 'codex'; contiStyle?: 'sketch' | 'cinematic' }): Promise<Project>
+    /** 앞단 포맷·룩 (화면비·해상도·콘티/룩·스타일·확정) */
+    setLook(patch: LookPatch): Promise<Project>
   }
   sequence: {
     list(): Promise<Sequence[]>
@@ -71,6 +73,8 @@ export interface Api {
     updateShot(seq: string, shotId: string, patch: Partial<Shot>): Promise<Sequence>
     /** 버전 기록에서 현재 콘티 버전을 바꾼다 (크레딧 0) */
     setCurrentVersion(seq: string, shotId: string, versionId: string, stage?: 'conti' | 'image'): Promise<Sequence>
+    /** 룩(콘티) 그림을 그대로 최종 이미지로 (같은 파일, 크레딧 0). 바꾼 샷 번호 */
+    promoteLook(seq: string, shotNos: string[] | 'all', force?: boolean): Promise<string[]>
     /** 패널 주석(화살표·프레임·메모) 교체 — 크레딧 0, 재생성 표시 없음 */
     setAnnotations(seq: string, shotId: string, panelIndex: number, annotations: Annotation[]): Promise<Sequence>
   }
@@ -137,3 +141,13 @@ export interface KoChange {
 }
 
 export type StoreChange = { type: 'project' } | { type: 'sequence'; seq: string } | { type: 'assets'; ep: string } | { type: 'review' } | { type: 'md-pending'; count: number }
+
+/** 앞단 포맷·룩 설정 — 준 칸만 바뀐다. customKo 를 주면 AI 가 생성용 영문(customEn)으로 옮긴다 */
+export interface LookPatch {
+  aspect?: string
+  resolution?: '1k' | '2k' | '4k'
+  mode?: 'conti' | 'look'
+  style?: 'live' | 'anime' | '3d' | 'custom'
+  customKo?: string
+  confirmed?: boolean
+}

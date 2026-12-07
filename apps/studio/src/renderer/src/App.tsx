@@ -20,6 +20,8 @@ import AssetsView from './views/AssetsView'
 import SheetViewer from './components/SheetViewer'
 import VideoView from './views/VideoView'
 import NotifyBell from './components/NotifyBell'
+import LookSettings, { lookSummary } from './components/LookSettings'
+import ShotEditModal from './components/ShotEditModal'
 import Onboarding from './views/Onboarding'
 import type { UpdateInfo } from '../../shared/app-ipc'
 import { ProjectProvider, useProject } from './state/project'
@@ -98,6 +100,8 @@ function Shell() {
   const sequence = sequences.find((s) => s.seq === scene?.seq) ?? null
 
   const [playing, setPlaying] = useState(false)
+  // 시트에서 샷 번호를 눌러 연 수정 창
+  const [editShot, setEditShot] = useState<string | null>(null)
   // Conti 왼쪽 위: 컷 상세(기본) / 원본 영상(영상 입력 시퀀스만). 애니매틱 재생은 Conti Export 로 옮겼다.
   const [contiTab, setContiTab] = useState<'detail' | 'video'>('detail')
   // Images 화면의 타임라인은 최종 이미지 단계 그림으로
@@ -253,7 +257,9 @@ function Shell() {
             <LayoutPreview seq={sequence.seq} mode="single" selectedShot={selectedShot} onSelect={selectShot} />
           </div>
         ) : (
-          <div className="grid min-h-0 grid-cols-2 gap-3">
+          <div className="flex min-h-0 flex-col gap-2">
+          {project && <LookSettings variant="compact" />}
+          <div className="grid min-h-0 flex-1 grid-cols-2 gap-3">
             <div className="flex min-h-0 flex-col gap-1.5">
               {scene?.video && (
                 <div className="flex shrink-0 gap-1 text-[11.5px]" data-testid="conti-tabs">
@@ -281,6 +287,8 @@ function Shell() {
                 mode="single"
                 selectedShot={selectedShot}
                 onSelect={selectShot}
+                onOpenShot={setEditShot}
+                title={project ? `시트 미리보기 · ${lookSummary(project)}` : undefined}
                 extra={
                   <button data-testid="sheet-open" onClick={() => setSheetOpen(true)} title="시트 전체를 크게 보고 저장" className="flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-[11px] text-muted hover:text-ink">
                     <Maximize2 size={11} /> 크게 보기·저장
@@ -291,6 +299,19 @@ function Shell() {
               <SheetPreview scene={scene!} selectedShot={selectedShot} onSelect={selectShot} />
             )}
           </div>
+          </div>
+        )}
+        {editShot && sequence && scene && (
+          <ShotEditModal
+            scene={scene}
+            sequence={sequence}
+            shotNo={editShot}
+            onClose={() => setEditShot(null)}
+            onSelect={(no) => {
+              setEditShot(no)
+              selectShot(no)
+            }}
+          />
         )}
         {sequence && selectedShot && <VersionsBar sequence={sequence} selectedShot={selectedShot} />}
         <Timeline scene={scene!} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={sequence ? changeDuration : undefined} playing={playing} onPlayPause={playPause} />

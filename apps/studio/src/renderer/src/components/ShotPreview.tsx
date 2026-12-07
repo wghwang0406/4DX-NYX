@@ -15,7 +15,7 @@ const STATUS_LABEL: Record<string, string> = {
   stale: '재생성 필요',
   awaiting_approval: '승인 대기',
 }
-const SOURCE_LABEL: Record<string, string> = { generated: '생성', video_frame: '원본', restyle: '다시 그림', edit: '수정', upload: '올림' }
+const SOURCE_LABEL: Record<string, string> = { generated: '생성', video_frame: '원본', restyle: '다시 그림', edit: '수정', upload: '올림', look: '룩 그대로' }
 
 interface Props {
   sequence: Sequence

@@ -4,6 +4,7 @@ import { buildImportPicks, canMerge, duplicateSeqs, type SceneRowPick } from '@c
 import VideoImport from '../components/VideoImport'
 import type { ImportPreview, ImportSourceInfo } from '../../../shared/ipc'
 import { useProject } from '../state/project'
+import LookSettings from '../components/LookSettings'
 
 export default function SourceView() {
   const { root, sequences, refresh, setNav, setSeq } = useProject()
@@ -161,6 +162,7 @@ export default function SourceView() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 pt-0">
+      <LookSettings />
       <section className="rounded-lg border border-line bg-panel p-4">
         <div className="flex items-center justify-between">
           <div>

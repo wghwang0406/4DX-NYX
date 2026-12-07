@@ -61,7 +61,7 @@ export interface BuildOptions {
   templateVersion: string
 }
 
-const SOURCE: Record<string, string> = { generated: '생성', video_frame: '원본 프레임', restyle: '다시 그리기', edit: '수정', upload: '업로드' }
+const SOURCE: Record<string, string> = { generated: '생성', video_frame: '원본 프레임', restyle: '다시 그리기', edit: '수정', upload: '업로드', look: '룩 그대로' }
 
 const fmtSec = (s: number) => `${Math.round(s * 10) / 10}s`
 function fmtTc(ms: number): string {

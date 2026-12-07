@@ -88,7 +88,7 @@ function requireSeq(store: ProjectStore, seq: string): Sequence {
 function imageParams(models: ModelTable, model: string, project: Project, aspect?: string, quality?: string): Record<string, string> {
   return {
     aspect_ratio: models.clampAspect(model, aspect ?? project.defaults.aspect),
-    ...models.imageParams(model, quality ?? project.defaults.quality, '2k'),
+    ...models.imageParams(model, quality ?? project.defaults.quality, project.look?.resolution ?? '2k'),
   }
 }
 

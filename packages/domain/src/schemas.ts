@@ -33,7 +33,7 @@ export type Stage = z.infer<typeof Stage>
 
 // ── 버전 ───────────────────────────────────────────────────────────────────
 
-export const VersionSource = z.enum(['generated', 'video_frame', 'restyle', 'edit', 'upload'])
+export const VersionSource = z.enum(['generated', 'video_frame', 'restyle', 'edit', 'upload', 'look'])
 export type VersionSource = z.infer<typeof VersionSource>
 
 export const Version = z.object({

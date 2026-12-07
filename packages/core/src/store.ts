@@ -151,6 +151,30 @@ export class ProjectStore {
   }
 
   /**
+   * 룩을 그대로 최종으로 — 컷의 지금 룩(콘티) 그림을 최종 이미지 단계의 새 버전으로 (같은 파일, 크레딧 0).
+   * 이미 최종 이미지가 있는 컷은 force 일 때만. 바꾼 샷 번호를 돌려준다.
+   */
+  async promoteLookToImage(seq: string, shotNos: string[] | 'all', force = false): Promise<string[]> {
+    const s = this.requireSequence(seq)
+    const done: string[] = []
+    const shots = s.shots.map((sh) => {
+      if (sh.deleted || (shotNos !== 'all' && !shotNos.includes(sh.no))) return sh
+      const contis = sh.panels.flatMap((p) => p.versions.conti)
+      const cur = contis.find((v) => v.id === sh.stages.conti.currentVersionId) ?? [...contis].sort((a, b) => b.n - a.n)[0]
+      if (!cur) return sh
+      if (sh.stages.image.currentVersionId && !force) return sh
+      const panels = sh.panels.map((p) => ({ ...p }))
+      const imgs = panels[0].versions.image
+      const v = { ...cur, id: randomUUID(), n: Math.max(0, ...imgs.map((x) => x.n)) + 1, stage: 'image' as const, source: 'look' as const, parentId: cur.id, createdAt: Date.now() }
+      panels[0] = { ...panels[0], versions: { ...panels[0].versions, image: [...imgs, v] } }
+      done.push(sh.no)
+      return { ...sh, panels, stages: { ...sh.stages, image: { ...sh.stages.image, status: 'review' as const, currentVersionId: v.id, updatedAt: Date.now() } } }
+    })
+    if (done.length) await this.upsertSequence({ ...s, shots })
+    return done
+  }
+
+  /**
    * 에셋이 바뀌면 그 에셋이 나오는 컷 전부를 재생성 필요(stale)로 표시한다 (증분 재생성 규칙).
    * 콘티 버전이 있는 샷만 — 아직 안 그린 샷은 바뀔 게 없다. 표시한 샷 수를 돌려준다.
    */

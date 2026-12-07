@@ -44,6 +44,8 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
   // 이미지 탭: 콘티가 있고 이미지가 없거나 재생성 필요한 컷만
   const withConti = shots.filter((s) => !!s.stages.conti.currentVersionId)
   const imageNeeds = withConti.filter((s) => ['none', 'stale', 'failed'].includes(s.stages.image.status))
+  // 룩을 그대로 최종으로 — 룩(콘티)은 있는데 최종 이미지가 아직 없는 컷
+  const promotable = withConti.filter((s) => !s.stages.image.currentVersionId)
 
   async function requestImages(nos: string[]) {
     setErr(null)
@@ -93,6 +95,21 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
         <span className="flex items-center gap-1.5">
           {err && <span className="text-[11px] text-red-300">{err}</span>}
           {stage === 'image' ? (
+            <>
+            <button
+              data-testid="promote-look"
+              disabled={!promotable.length}
+              onClick={() =>
+                void window.conti.api.sequence
+                  .promoteLook(sequence.seq, promotable.map((s) => s.no))
+                  .then((nos) => setErr(nos.length ? null : '바꿀 컷이 없습니다'))
+                  .catch((e: Error) => setErr(e.message))
+              }
+              className="flex items-center gap-1 rounded-md border border-line px-2 py-1 text-[11.5px] hover:bg-panel-2 disabled:opacity-40"
+              title="룩(콘티) 그림을 그대로 최종 이미지로 씁니다 — 같은 파일, 크레딧 0. 이미 최종 이미지가 있는 컷은 건드리지 않습니다"
+            >
+              룩 그대로 최종으로 {promotable.length ? `(${promotable.length})` : ''}
+            </button>
             <button
               data-testid="images-needed"
               disabled={!imageNeeds.length}
@@ -102,6 +119,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
             >
               <Sparkles size={12} /> 콘티 있는 컷 이미지 생성 {imageNeeds.length ? `(${imageNeeds.length})` : ''}
             </button>
+            </>
           ) : (
           <>
           {frames.length > 0 && (
