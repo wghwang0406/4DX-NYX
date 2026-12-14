@@ -23,10 +23,11 @@ import NotifyBell from './components/NotifyBell'
 import LookSettings, { lookSummary } from './components/LookSettings'
 import ShotEditModal from './components/ShotEditModal'
 import GroupControls from './components/GroupControls'
+import ReviewPanel from './components/ReviewPanel'
 import Onboarding from './views/Onboarding'
 import type { UpdateInfo } from '../../shared/app-ipc'
 import { ProjectProvider, useProject } from './state/project'
-import { demoScenes, navItems, type NavItem, type Scene } from './data/sampleScene'
+import { demoScenes, legacyNav, navItems, type NavItem, type Scene } from './data/sampleScene'
 import { sequenceToScene } from './data/adapters'
 
 export default function App() {
@@ -104,7 +105,8 @@ function Shell() {
   // 시트에서 샷 번호를 눌러 연 수정 창
   const [editShot, setEditShot] = useState<string | null>(null)
   // Conti 왼쪽 위: 컷 상세(기본) / 원본 영상(영상 입력 시퀀스만). 애니매틱 재생은 Conti Export 로 옮겼다.
-  const [contiTab, setContiTab] = useState<'detail' | 'video'>('detail')
+  // 컷 화면 오른쪽: 고른 컷 크게 / 시트 / 원본 영상(영상 입력 시퀀스만)
+  const [contiTab, setContiTab] = useState<'detail' | 'sheet' | 'video'>('detail')
   // Images 화면의 타임라인은 최종 이미지 단계 그림으로
   const imageScene = useMemo(() => (sequence && nav === 'Images' ? sequenceToScene(sequence, project?.title ?? '', 'image') : null), [sequence, nav, project])
   // Conti 시트 크게 보기·저장 (예전 Conti Export). ?lab=1 이면 Template Lab 으로 연다 (캡처용)
@@ -222,7 +224,7 @@ function Shell() {
   // Conti 에서 아무 컷도 안 골랐으면 첫 컷을 고른다 (컷 상세가 비지 않게). 위의 씬 전환 초기화보다 뒤에 둔다.
   const firstShot = scene?.shots[0]?.no
   useEffect(() => {
-    if ((nav === 'Conti' || nav === 'Shots' || nav === 'Images') && !selectedShot && firstShot) selectShot(firstShot)
+    if ((nav === 'Conti' || nav === 'Images') && !selectedShot && firstShot) selectShot(firstShot)
   }, [nav, selectedShot, firstShot, selectShot])
 
   const changeDuration = useCallback(
@@ -235,16 +237,7 @@ function Shell() {
   if (!root && !demoMode()) return <StartScreen />
 
   const workArea =
-    nav === 'Shots' && sequence ? (
-      // Shots = 콘티 확인: 목록(고른 행 아래 묘사 전체) + 고른 샷의 콘티 크게
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3 p-3 pt-0">
-        <div className="flex min-h-0 flex-col gap-2">
-          {selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
-          <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
-        </div>
-        <ShotPreview sequence={sequence} selectedShot={selectedShot} stage="conti" />
-      </div>
-    ) : nav === 'Images' && sequence ? (
+    nav === 'Images' && sequence ? (
       // Images = 영상으로 넘어갈 최종 이미지: 목록 + 고른 샷의 이미지 크게 + 타임라인
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,2fr)_minmax(0,1fr)] gap-3 p-3 pt-0">
         <div className="grid min-h-0 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
@@ -253,59 +246,48 @@ function Shell() {
         </div>
         {imageScene && <Timeline scene={imageScene} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={changeDuration} playing={playing} onPlayPause={playPause} />}
       </div>
-    ) : nav === 'Conti' || nav === 'Shots' ? (
-      <div className={`grid min-h-0 flex-1 gap-3 p-3 pt-0 ${sequence && selectedShot ? 'grid-rows-[minmax(0,1fr)_auto_minmax(0,1fr)]' : 'grid-rows-[minmax(0,1fr)_minmax(0,1fr)]'}`}>
-        {nav === 'Shots' && sequence ? (
-          <div className="grid min-h-0 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
-            <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
-            <LayoutPreview seq={sequence.seq} mode="single" selectedShot={selectedShot} onSelect={selectShot} />
-          </div>
-        ) : (
-          <div className="flex min-h-0 flex-col gap-2">
+    ) : nav === 'Conti' ? (
+      // 컷 = 샷(설계 — 표) + 룩(그림) 한 화면: 위 룩 막대·멀티샷 / 왼쪽 컷 표 / 오른쪽 고른 컷 크게·시트 / 아래 버전·타임라인
+      <div className={`grid min-h-0 flex-1 gap-2 p-3 pt-0 ${sequence && selectedShot ? 'grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)_minmax(0,0.55fr)]'}`}>
+        <div className="flex min-w-0 flex-col gap-1.5">
           {project && <LookSettings variant="compact" />}
           {sequence && selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
-          <div className="grid min-h-0 flex-1 grid-cols-2 gap-3">
-            <div className="flex min-h-0 flex-col gap-1.5">
-              {scene?.video && (
-                <div className="flex shrink-0 gap-1 text-[11.5px]" data-testid="conti-tabs">
-                  {(
-                    [
-                      ['detail', '컷 상세'],
-                      ['video', '원본 영상'],
-                    ] as const
-                  ).map(([k, label]) => (
-                    <button key={k} onClick={() => setContiTab(k)} className={`rounded-md px-2.5 py-0.5 ${contiTab === k ? 'bg-accent-soft text-ink' : 'text-muted hover:text-ink'}`}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {videoTab ? (
-                <Player scene={scene!} playhead={playhead} onSeek={setPlayhead} playing={playing} onPlayPause={playPause} onEnded={() => setPlaying(false)} sequence={sequence} />
-              ) : (
-                <ShotDetail scene={scene!} sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
+          {sequence && <ReviewPanel area="shots" seq={sequence.seq} ep={sequence.ep} />}
+        </div>
+        <div className={`grid min-h-0 gap-3 ${sequence ? 'grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'grid-cols-1'}`}>
+          {sequence && <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />}
+          <div className="flex min-h-0 flex-col gap-1.5">
+            <div className="flex shrink-0 items-center gap-1 text-[11.5px]" data-testid="conti-tabs">
+              {(
+                [
+                  ['detail', '컷 크게'],
+                  ['sheet', '시트'],
+                  ...(scene?.video ? ([['video', '원본 영상']] as const) : []),
+                ] as Array<readonly ['detail' | 'sheet' | 'video', string]>
+              ).map(([k, label]) => (
+                <button key={k} data-conti-tab={k} onClick={() => setContiTab(k)} className={`rounded-md px-2.5 py-0.5 ${contiTab === k ? 'bg-accent-soft text-ink' : 'text-muted hover:text-ink'}`}>
+                  {label}
+                </button>
+              ))}
+              {contiTab === 'sheet' && sequence && (
+                <button data-testid="sheet-open" onClick={() => setSheetOpen(true)} title="시트 전체를 크게 보고 저장" className="ml-auto flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-[11px] text-muted hover:text-ink">
+                  <Maximize2 size={11} /> 크게 보기·저장
+                </button>
               )}
             </div>
-            {sequence ? (
-              <LayoutPreview
-                seq={sequence.seq}
-                mode="single"
-                selectedShot={selectedShot}
-                onSelect={selectShot}
-                onOpenShot={setEditShot}
-                title={project ? `시트 미리보기 · ${lookSummary(project)}` : undefined}
-                extra={
-                  <button data-testid="sheet-open" onClick={() => setSheetOpen(true)} title="시트 전체를 크게 보고 저장" className="flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-[11px] text-muted hover:text-ink">
-                    <Maximize2 size={11} /> 크게 보기·저장
-                  </button>
-                }
-              />
+            {videoTab ? (
+              <Player scene={scene!} playhead={playhead} onSeek={setPlayhead} playing={playing} onPlayPause={playPause} onEnded={() => setPlaying(false)} sequence={sequence} />
+            ) : contiTab === 'sheet' || !sequence ? (
+              sequence ? (
+                <LayoutPreview seq={sequence.seq} mode="single" selectedShot={selectedShot} onSelect={selectShot} onOpenShot={setEditShot} title={project ? `시트 미리보기 · ${lookSummary(project)}` : undefined} className="flex-1" />
+              ) : (
+                <SheetPreview scene={scene!} selectedShot={selectedShot} onSelect={selectShot} />
+              )
             ) : (
-              <SheetPreview scene={scene!} selectedShot={selectedShot} onSelect={selectShot} />
+              <ShotDetail scene={scene!} sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
             )}
           </div>
-          </div>
-        )}
+        </div>
         {editShot && sequence && scene && (
           <ShotEditModal
             scene={scene}
@@ -364,7 +346,8 @@ function Shell() {
               onGo={(t) => {
                 setShowDiag(false)
                 if (t.seq && sequences.some((s) => s.seq === t.seq)) setSeq(t.seq)
-                if ((navItems as readonly string[]).includes(t.nav)) setNav(t.nav as NavItem)
+                const nav = (navItems as readonly string[]).includes(t.nav) ? (t.nav as NavItem) : legacyNav[t.nav]
+                if (nav) setNav(nav)
                 if (t.shotNo) setTimeout(() => selectShot(t.shotNo!), 50)
               }}
             />

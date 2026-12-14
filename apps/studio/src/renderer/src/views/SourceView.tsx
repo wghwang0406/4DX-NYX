@@ -231,7 +231,7 @@ export default function SourceView() {
               <button
                 onClick={() => {
                   setSeq(madeNow[0])
-                  setNav('Shots')
+                  setNav('Conti')
                 }}
                 className="ml-auto rounded border border-emerald-800 px-2 py-0.5 hover:bg-emerald-900/40"
               >
@@ -292,7 +292,7 @@ export default function SourceView() {
                             data-testid={`made-${s.index}`}
                             onClick={() => {
                               setSeq(s.madeSeq!)
-                              setNav('Shots')
+                              setNav('Conti')
                             }}
                             title={`이미 ${s.madeSeq} 로 만들었습니다 — Shots 에서 열기`}
                             className="text-emerald-400 hover:text-emerald-300"

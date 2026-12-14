@@ -84,7 +84,7 @@ function createWindow(): BrowserWindow {
     if (process.env.CONTI_VIEW) query.view = process.env.CONTI_VIEW // 캡처용: 에셋 이미지 크게 보기 (@태그:뷰)
     if (process.env.CONTI_E2E_ASSET_SEQS || process.env.CONTI_E2E_REVIEW) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_LOOK) Object.assign(query, { nav: 'Sources' })
-    if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Shots' })
+    if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Conti' })
     if (process.env.CONTI_E2E_R6) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_ASSET_EDIT) Object.assign(query, { nav: 'Assets' }) // 에셋 화면 (카드는 접힌 채로 시작)
     if (process.env.CONTI_VIDEO_UI) query.video = '1'
@@ -159,7 +159,7 @@ function createWindow(): BrowserWindow {
           })`)
           if (process.env.CONTI_E2E_SHOTDIR) await writeFile(join(process.env.CONTI_E2E_SHOTDIR, 'import_after_commit.png'), (await win.webContents.capturePage()).toPNG())
           // 다른 화면에 갔다 오면 다시 열린다
-          await js(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Shots')?.click()`)
+          await js(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === '컷')?.click()`)
           await wait(500)
           await js(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Sources')?.click()`)
           for (let i = 0; i < 40 && !(await js(`!!document.querySelector('tr[data-made]')`)); i++) await wait(250)
@@ -378,7 +378,7 @@ function createWindow(): BrowserWindow {
       }, 2500)
     })
   } else if (process.env.CONTI_E2E_MULTI) {
-    // 멀티샷: Shots 에서 0020+0030+0040 묶기 → 이미지 한 장·영상 멀티샷 → (가짜 CLI) 룩 생성 = 격자 1장 → 컷별 3버전 → Video 단위·자동 모델·경고·예상 크레딧
+    // 멀티샷: 컷 화면에서 0020+0030+0040 묶기 → 이미지 한 장·영상 멀티샷 → (가짜 CLI) 룩 생성 = 격자 1장 → 컷별 3버전 → Video 단위·자동 모델·경고·예상 크레딧
     win.webContents.once('did-finish-load', () => {
       setTimeout(async () => {
         const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-multi.json'
@@ -493,13 +493,17 @@ function createWindow(): BrowserWindow {
           r.saved = { look: p.look, aspect: p.defaults.aspect, contiStyle: p.defaults.contiStyle }
           r.summary = await js(`document.querySelector('[data-testid=look-settings]')?.textContent.slice(0, 80)`)
           // Look 화면
-          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Look')?.click()`)
+          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === '컷')?.click()`)
           await until(`!!document.querySelector('[data-testid=look-bar]')`, 4000)
           await js(`[...document.querySelectorAll('[data-seq-tab],header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
           await wait(1500)
           r.lookBar = await js(`document.querySelector('[data-testid=look-bar]')?.textContent.slice(0, 80)`)
+          await js(`document.querySelector('[data-conti-tab=sheet]')?.click()`)
+          await wait(800)
           r.sheetTitle = await js(`[...document.querySelectorAll('span')].find(s => s.textContent.startsWith('시트 미리보기'))?.textContent ?? null`)
           // 시트의 샷 번호 누르기 → 수정 창
+          await js(`document.querySelector('[data-conti-tab=sheet]')?.click()`)
+          await wait(800)
           await until(`!!document.querySelector('iframe')?.contentDocument?.querySelector('.cell[data-shot] .no')`, 6000)
           await js(`document.querySelector('iframe').contentDocument.querySelector('.cell[data-shot] .no').click()`)
           r.modal = await until(`!!document.querySelector('[data-testid=shot-edit-modal]')`, 3000)
@@ -942,6 +946,8 @@ function createWindow(): BrowserWindow {
           })()`)
           await wait(700)
           r.detailEdit = { size: shotOf('0020')?.sizeCode, action: shotOf('0020')?.actionKo }
+          await js(`document.querySelector('[data-conti-tab=sheet]')?.click()`)
+          await wait(1200)
           // 4) 미리보기 iframe 안 패널 수
           r.previewCells = await js(`(() => { const f = document.querySelector('iframe[title=layout]'); return f?.contentDocument?.querySelectorAll('.cell[data-shot]').length ?? -1 })()`)
           // 5) 시트 크게 보기·저장: Conti 의 시트 미리보기 [크게 보기·저장] → 전체 페이지 + PDF/PNG/애니매틱 버튼 → Esc 로 닫힘

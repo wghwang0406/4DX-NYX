@@ -30,6 +30,8 @@ interface Props {
 /** 샷 분해 단계의 표 보기(B안). 셀을 고치면 바로 저장되고 shotlist md 가 다시 생성된다. */
 export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'conti', onStageChange }: Props) {
   const { project } = useProject()
+  // 그림 칸 이름 — 앞단에서 룩을 골랐으면 '룩', 아니면 '콘티'
+  const pic = project?.look.mode === 'look' ? '룩' : '콘티'
   const [editing, setEditing] = useState<{ id: string; field: 'actionKo' } | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const shots = sequence.shots.filter((s) => !s.deleted)
@@ -145,9 +147,9 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
             disabled={!shots.length}
             onClick={() => void request(shots.map((s) => s.no))}
             className="flex items-center gap-1 rounded-md bg-accent px-2 py-1 text-[11.5px] font-medium text-white hover:brightness-110 disabled:opacity-40"
-            title="이 씬 전체 콘티 생성 (승인 카드에서 1장만 먼저 가능)"
+            title={`이 씬 전체 ${pic} 생성 (승인 카드에서 1장만 먼저 가능)`}
           >
-            <Images size={12} /> 콘티 생성
+            <Images size={12} /> {pic} 생성
           </button>
           </>
           )}
@@ -163,7 +165,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
               <th className="w-20 px-2 py-1.5">장소</th>
               <th className="w-20 px-2 py-1.5">소품</th>
               <th className="px-2 py-1.5">묘사</th>
-              <th className="w-16 px-2 py-1.5 text-center">{stage === 'image' ? '이미지' : '콘티'}</th>
+              <th className="w-16 px-2 py-1.5 text-center">{stage === 'image' ? '이미지' : pic}</th>
             </tr>
           </thead>
           <tbody>

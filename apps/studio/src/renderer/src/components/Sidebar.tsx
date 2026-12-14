@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronsLeft, ChevronsRight, ChevronDown, ChevronRight, Folder, FileText, Film, Box, ListTree, LayoutGrid, Image, Settings, Clapperboard } from 'lucide-react'
+import { ChevronsLeft, ChevronsRight, ChevronDown, ChevronRight, Folder, FileText, Film, Box, LayoutGrid, Image, Settings, Clapperboard } from 'lucide-react'
 import type { Scene, NavItem } from '../data/sampleScene'
 import { navItems, navLabel } from '../data/sampleScene'
 import ProjectSwitcher from './ProjectSwitcher'
@@ -8,7 +8,6 @@ import CreditsChip from './CreditsChip'
 const navIcons: Record<NavItem, typeof Film> = {
   Sources: Film,
   Assets: Box,
-  Shots: ListTree,
   Conti: LayoutGrid,
   Images: Image,
   Video: Clapperboard,

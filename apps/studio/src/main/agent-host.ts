@@ -360,7 +360,10 @@ export class AgentHost {
       console.error('models.json 로드 실패', e)
     }
     // GPT 엔진: 로그인한 Codex 의 image_gen (검증은 CONTI_CODEX_BIN 가짜 바이너리 + CONTI_CODEX_HOME)
-    const codex = new RealCodexImage({ bin: process.env.CONTI_CODEX_BIN || undefined, codexHome: process.env.CONTI_CODEX_HOME || undefined })
+    // 검증(E2E) 실행에서는 진짜 Codex 를 절대 부르지 않는다 — 가짜(CONTI_CODEX_BIN)를 주지 않았으면 막힌 경로로 (그 작업은 실패로 끝난다)
+    const e2e = Object.keys(process.env).some((k) => k.startsWith('CONTI_E2E_'))
+    const codexBin = process.env.CONTI_CODEX_BIN || (e2e ? '/nonexistent/codex-blocked-in-e2e' : undefined)
+    const codex = new RealCodexImage({ bin: codexBin, codexHome: process.env.CONTI_CODEX_HOME || undefined })
     this.jobsvc = new JobService({ store: this.store, cli: this.makeCli(), codex, onEvent: (e) => this.onJobEvent(e), splitGrid: splitGridImage })
     await this.jobsvc.init().catch((e) => console.error('JobService init 실패', e))
   }
@@ -608,7 +611,7 @@ export class AgentHost {
     this.tasks.delete(threadId)
     const sfx = t.seq ? ` (${t.seq})` : ''
     const what = t.task === 'setup' ? `에셋 추출${sfx}` : t.task === 'breakdown' ? `샷 분해${sfx}` : `답 반영 — ${t.label ?? ''}`
-    const nav = t.task === 'breakdown' ? 'Shots' : 'Assets'
+    const nav = t.task === 'breakdown' ? 'Conti' : 'Assets'
     const done = t.task === 'setup' ? '확인할 것이 있으면 에셋 화면의 "확인 필요"에 있습니다' : t.task === 'breakdown' ? '샷 표에서 초안을 확인하세요' : '에셋 화면에서 바뀐 내용을 확인하세요'
     void this.services.notify?.push(
       error
