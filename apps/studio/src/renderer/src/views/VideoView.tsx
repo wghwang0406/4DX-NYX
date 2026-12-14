@@ -83,7 +83,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
           <div className="text-[14px] font-semibold">최종 영상 — {sequence.seq}</div>
           <div className="text-[12px] text-muted">
             영상 {units.length}개 · 합계 {durTotal}초 · 화면비 {aspect}
-            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} — 멀티샷 묶음은 Shots·Look 의 [멀티샷]에서. 모델을 비우면 규칙대로 자동.
+            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} — 멀티샷 묶음은 Images 의 [멀티샷]에서. 모델을 비우면 규칙대로 자동.
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -97,7 +97,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
       </section>
       {err && <div className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-[12px] text-red-300">{err}</div>}
       <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-line bg-panel">
-        {!units.length && <div className="flex h-full items-center justify-center text-[12px] text-muted">샷이 없습니다 — Shots 에서 샷 분해를 먼저 하세요</div>}
+        {!units.length && <div className="flex h-full items-center justify-center text-[12px] text-muted">샷이 없습니다 — Storyboard 에서 샷 분해를 먼저 하세요</div>}
         {units.map((u) => {
           const anchor = u.shots[0]
           const isOpen = open === u.id

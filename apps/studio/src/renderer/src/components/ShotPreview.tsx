@@ -103,10 +103,10 @@ export default function ShotPreview({ sequence, selectedShot, stage }: Props) {
           <div className="text-center text-[12px] leading-relaxed text-white/60" data-testid="image-empty">
             아직 영상용 이미지가 없습니다
             <br />
-            <span className="text-white/40">콘티는 Shots·Conti 에서 확인하고, [이 컷 이미지 생성] 으로 만듭니다 (콘티 분석 → 승인 카드)</span>
+            <span className="text-white/40">콘티는 Storyboard 에서 확인하고, [이 컷 이미지 생성] 으로 만듭니다 (콘티 분석 → 승인 카드)</span>
           </div>
         ) : (
-          <div className="text-[12px] text-white/50">{stage === 'image' ? '콘티가 없어 이미지를 만들 수 없습니다 — Shots·Conti 에서 콘티 먼저' : '아직 콘티 이미지가 없습니다'}</div>
+          <div className="text-[12px] text-white/50">{stage === 'image' ? '콘티가 없어 이미지를 만들 수 없습니다 — Storyboard 에서 콘티·룩 먼저' : '아직 콘티 이미지가 없습니다'}</div>
         )}
       </div>
 

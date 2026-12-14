@@ -235,7 +235,7 @@ export default function SourceView() {
                 }}
                 className="ml-auto rounded border border-emerald-800 px-2 py-0.5 hover:bg-emerald-900/40"
               >
-                Shots 에서 보기
+                Storyboard 에서 보기
               </button>
             </div>
           )}
@@ -294,7 +294,7 @@ export default function SourceView() {
                               setSeq(s.madeSeq!)
                               setNav('Conti')
                             }}
-                            title={`이미 ${s.madeSeq} 로 만들었습니다 — Shots 에서 열기`}
+                            title={`이미 ${s.madeSeq} 로 만들었습니다 — Storyboard 에서 열기`}
                             className="text-emerald-400 hover:text-emerald-300"
                           >
                             <CheckCircle2 size={14} />

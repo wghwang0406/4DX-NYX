@@ -105,7 +105,7 @@ function Shell() {
   // 시트에서 샷 번호를 눌러 연 수정 창
   const [editShot, setEditShot] = useState<string | null>(null)
   // Conti 왼쪽 위: 컷 상세(기본) / 원본 영상(영상 입력 시퀀스만). 애니매틱 재생은 Conti Export 로 옮겼다.
-  // 컷 화면 오른쪽: 고른 컷 크게 / 시트 / 원본 영상(영상 입력 시퀀스만)
+  // Storyboard 오른쪽: 고른 컷 크게 / 시트 / 원본 영상(영상 입력 시퀀스만)
   const [contiTab, setContiTab] = useState<'detail' | 'sheet' | 'video'>('detail')
   // Images 화면의 타임라인은 최종 이미지 단계 그림으로
   const imageScene = useMemo(() => (sequence && nav === 'Images' ? sequenceToScene(sequence, project?.title ?? '', 'image') : null), [sequence, nav, project])
@@ -241,17 +241,19 @@ function Shell() {
       // Images = 영상으로 넘어갈 최종 이미지: 목록 + 고른 샷의 이미지 크게 + 타임라인
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,2fr)_minmax(0,1fr)] gap-3 p-3 pt-0">
         <div className="grid min-h-0 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
-          <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} stage="image" />
+          <div className="flex min-h-0 flex-col gap-2">
+            {selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
+            <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} stage="image" />
+          </div>
           <ShotPreview sequence={sequence} selectedShot={selectedShot} stage="image" />
         </div>
         {imageScene && <Timeline scene={imageScene} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={changeDuration} playing={playing} onPlayPause={playPause} />}
       </div>
     ) : nav === 'Conti' ? (
-      // 컷 = 샷(설계 — 표) + 룩(그림) 한 화면: 위 룩 막대·멀티샷 / 왼쪽 컷 표 / 오른쪽 고른 컷 크게·시트 / 아래 버전·타임라인
+      // Storyboard = 샷(설계 — 표) + 룩(그림) 한 화면: 위 룩 막대 / 왼쪽 컷 표 / 오른쪽 고른 컷 크게·시트 / 아래 버전·타임라인 (멀티샷 묶기는 Images)
       <div className={`grid min-h-0 flex-1 gap-2 p-3 pt-0 ${sequence && selectedShot ? 'grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)_minmax(0,0.55fr)]'}`}>
         <div className="flex min-w-0 flex-col gap-1.5">
           {project && <LookSettings variant="compact" />}
-          {sequence && selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
           {sequence && <ReviewPanel area="shots" seq={sequence.seq} ep={sequence.ep} />}
         </div>
         <div className={`grid min-h-0 gap-3 ${sequence ? 'grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'grid-cols-1'}`}>

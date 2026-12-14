@@ -107,3 +107,44 @@ export function buildShotImagePrompt(i: { project: Project; shot: Shot; assets: 
   const lintable = text.replace(STORYBOARD_LINE, '').replace(CLEAN_PLATE_LINE, '')
   return { text, warnings: lintPrompt(lintable) }
 }
+
+/**
+ * 멀티샷 최종 이미지 한 장 — 묶음 컷 N개를 R×C 격자 한 장에 (행=열 → 칸 비율 = 화면비). 앱이 같은 칸으로 잘라 컷별 최종 이미지 버전으로.
+ * 레퍼런스는 묶음 전체에서 한 번 번호를 매긴다 — 인물·장소·소품 시트 + 칸마다 그 컷의 콘티(구도만).
+ */
+export function buildGridImagePrompt(i: {
+  project: Project
+  shots: Array<{ shot: Shot; analysis?: ImageAnalysis }>
+  refs: ImageRef[]
+  rows: number
+  cols: number
+}): BuiltPrompt {
+  const num = (r: ImageRef) => i.refs.indexOf(r) + 1
+  const cells = i.rows * i.cols
+  const chars = i.refs.filter((r) => r.role === 'char')
+  const lines: string[] = [sentence(finalStyleLine(i.project))]
+  lines.push(
+    `One image laid out as a ${i.rows} by ${i.cols} grid of ${cells} equal panels separated by thin plain white gutters, read left to right, top to bottom. Each panel is a separate camera shot of the same scene with the same characters, wardrobe, props and location, and each panel has the same proportions as the whole image.`,
+  )
+  if (chars.length) lines.push(CHAR_LINE)
+  if (i.refs.some((r) => r.role === 'loc' || r.role === 'background')) lines.push(BG_LINE)
+  if (i.refs.some((r) => r.role === 'prop')) lines.push(PROP_LINE)
+  if (i.refs.some((r) => r.role === 'conti')) lines.push(STORYBOARD_LINE.replace('the storyboard image', "each panel's storyboard image"))
+  i.shots.forEach(({ shot, analysis: a }, k) => {
+    const size = SIZE_EN[(a?.shotSize ?? shot.sizeCode ?? '').toUpperCase()] ?? 'medium shot'
+    const angle = clean(a?.angleEn) || clean(shot.angle) || 'eye-level'
+    const who = chars.filter((r) => r.tag && shot.characters.includes(r.tag)).map((r) => `the character from reference image ${num(r)}`)
+    const expr = clean(a?.expressionEn)
+    const board = i.refs.find((r) => r.role === 'conti' && r.label.startsWith(shot.no))
+    const people = a?.people ?? shot.characters.length
+    const counts = people > 0 ? `exactly ${people === 1 ? 'one person' : `${people} people`}` : 'no people, the location itself as the subject'
+    lines.push(
+      `Panel ${k + 1}: ${size}, ${angle}${who.length ? ` — ${who.join(' and ')}${expr ? `, ${expr.replace(/\.$/, '')}` : ''}` : ''}${board ? `, composed like the storyboard in reference image ${num(board)}` : ''}; ${counts}.`,
+    )
+  })
+  for (let k = i.shots.length; k < cells; k++) lines.push(`Panel ${k + 1}: plain white empty panel.`)
+  lines.push(CLEAN_PLATE_LINE)
+  const text = lines.join('\n')
+  const lintable = text.replace(/Use each panel's storyboard image[^\n]*/, '').replace(CLEAN_PLATE_LINE, '')
+  return { text, warnings: lintPrompt(lintable) }
+}

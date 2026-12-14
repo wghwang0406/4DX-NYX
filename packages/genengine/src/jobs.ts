@@ -432,7 +432,7 @@ export class JobService {
       await writeFile(`${abs}.part`, buf)
       await rename(`${abs}.part`, abs)
       const dims = imageDims(buf)
-      const version = Version.parse({ id: randomUUID(), n, stage: 'conti', file: rel, sha256: sha256(buf), w: dims?.w, h: dims?.h, source: j.source, parentId: j.parentVersionId, jobId: j.id, createdAt: Date.now() })
+      const version = Version.parse({ id: randomUUID(), n, stage: t.stage === 'image' ? 'image' : 'conti', file: rel, sha256: sha256(buf), w: dims?.w, h: dims?.h, source: j.source, parentId: j.parentVersionId, jobId: j.id, createdAt: Date.now() })
       await this.applyVersion(one, version)
       first ??= version.id
     }
@@ -489,7 +489,7 @@ export class JobService {
     const ext = extOf(url)
     if (j.target.type === 'shot' && j.target.grid) {
       const t = j.target
-      const dir = `${PROJECT_DIRS.conti(t.ep, t.seq)}/_grid`
+      const dir = `${t.stage === 'image' ? PROJECT_DIRS.image(t.ep, t.seq) : PROJECT_DIRS.conti(t.ep, t.seq)}/_grid`
       const name = (v: number) => `${t.seq}_${t.shotNo}-${t.grid!.shotNos[t.grid!.shotNos.length - 1]}_grid_v${v}.${ext}`
       const n = await nextFree(absPath(this.root, dir), 1, name)
       return { rel: `${dir}/${name(n)}`, n }

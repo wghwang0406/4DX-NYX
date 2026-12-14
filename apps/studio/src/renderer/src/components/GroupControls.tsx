@@ -17,7 +17,7 @@ const clean = (e: unknown) => (e as Error).message.replace(/^Error invoking remo
 
 /**
  * 멀티샷 — 고른 컷을 다음 컷과 묶고, 묶음마다 이미지(컷마다 한 장 / 한 장에 여러 컷)·영상(컷으로 / 멀티샷 / 한 테이크)을 정한다.
- * 한 장에 여러 컷이면 룩 생성 때 격자 한 장으로 그려 컷별로 자른다 (장수·크레딧이 준다).
+ * 한 장에 여러 컷이면 최종 이미지(Images) 생성 때 격자 한 장으로 그려 컷별로 자른다 (장수·크레딧이 준다). 콘티·룩은 컷마다.
  */
 export default function GroupControls({ sequence, shotNo }: { sequence: Sequence; shotNo: string | null }) {
   const [err, setErr] = useState<string | null>(null)
@@ -90,7 +90,7 @@ export default function GroupControls({ sequence, shotNo }: { sequence: Sequence
           풀기
         </button>
       </span>
-      {g.image === 'grid' && <span className="text-[11px] text-muted">룩을 그릴 때 {nos.length}컷을 한 장({nos.length <= 4 ? '2×2' : '3×3'})으로 그려 컷별로 자릅니다</span>}
+      {g.image === 'grid' && <span className="text-[11px] text-muted">최종 이미지를 만들 때 {nos.length}컷을 한 장({nos.length <= 4 ? '2×2' : '3×3'})으로 그려 컷별로 자릅니다 (콘티·룩은 컷마다)</span>}
       {err && <span className="text-warn">{err}</span>}
     </div>
   )

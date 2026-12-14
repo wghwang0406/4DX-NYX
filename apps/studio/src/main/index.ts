@@ -84,7 +84,7 @@ function createWindow(): BrowserWindow {
     if (process.env.CONTI_VIEW) query.view = process.env.CONTI_VIEW // 캡처용: 에셋 이미지 크게 보기 (@태그:뷰)
     if (process.env.CONTI_E2E_ASSET_SEQS || process.env.CONTI_E2E_REVIEW) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_LOOK) Object.assign(query, { nav: 'Sources' })
-    if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Conti' })
+    if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Images' })
     if (process.env.CONTI_E2E_R6) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_ASSET_EDIT) Object.assign(query, { nav: 'Assets' }) // 에셋 화면 (카드는 접힌 채로 시작)
     if (process.env.CONTI_VIDEO_UI) query.video = '1'
@@ -159,7 +159,7 @@ function createWindow(): BrowserWindow {
           })`)
           if (process.env.CONTI_E2E_SHOTDIR) await writeFile(join(process.env.CONTI_E2E_SHOTDIR, 'import_after_commit.png'), (await win.webContents.capturePage()).toPNG())
           // 다른 화면에 갔다 오면 다시 열린다
-          await js(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === '컷')?.click()`)
+          await js(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Storyboard')?.click()`)
           await wait(500)
           await js(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Sources')?.click()`)
           for (let i = 0; i < 40 && !(await js(`!!document.querySelector('tr[data-made]')`)); i++) await wait(250)
@@ -378,7 +378,7 @@ function createWindow(): BrowserWindow {
       }, 2500)
     })
   } else if (process.env.CONTI_E2E_MULTI) {
-    // 멀티샷: 컷 화면에서 0020+0030+0040 묶기 → 이미지 한 장·영상 멀티샷 → (가짜 CLI) 룩 생성 = 격자 1장 → 컷별 3버전 → Video 단위·자동 모델·경고·예상 크레딧
+    // 멀티샷: Images 에서 0020+0030+0040 묶기 → 룩은 컷마다 3장 → 최종 이미지는 → 이미지 한 장·영상 멀티샷 → (가짜 CLI) 룩 생성 = 격자 1장 → 컷별 3버전 → Video 단위·자동 모델·경고·예상 크레딧
     win.webContents.once('did-finish-load', () => {
       setTimeout(async () => {
         const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-multi.json'
@@ -418,9 +418,13 @@ function createWindow(): BrowserWindow {
           await snap('multi-shots')
           const sq = await s41()
           r.groups = (sq.groups ?? []).map((g: { shotIds: string[]; image: string; video: string }) => ({ shots: g.shotIds.map((id: string) => sq.shots.find((x: { id: string; no: string }) => x.id === id)?.no), image: g.image, video: g.video }))
-          // 가짜 CLI 로 룩 생성 — 묶음은 격자 한 장
+          // 가짜 CLI — 룩은 컷마다 3장, 그다음 최종 이미지는 묶음 격자 한 장
           const h = ipcHandle!.agentHost()!
-          const req = await h.requestSpend('conti_generate', { seq: 'S41', shots: ['0020', '0030', '0040'], style: 'sketch' })
+          const look = await h.requestSpend('conti_generate', { seq: 'S41', shots: ['0020', '0030', '0040'], style: 'sketch' })
+          r.lookPlans = (await h.spendPreview(look.requestId)).count
+          await h.spendDecide(look.requestId, 'approved')
+          for (let i = 0; i < 150 && !['done', 'failed'].includes(h.spendList().find((x) => x.requestId === look.requestId)?.status ?? ''); i++) await wait(300)
+          const req = await h.requestSpend('image_generate', { seq: 'S41', shots: ['0020', '0030', '0040'] })
           const pv = await h.spendPreview(req.requestId)
           r.preview = { count: pv.count, notes: pv.notes }
           await h.spendDecide(req.requestId, 'approved')
@@ -428,8 +432,8 @@ function createWindow(): BrowserWindow {
           r.request = h.spendList().find((x) => x.requestId === req.requestId)?.status
           r.jobs = h.jobs(req.requestId).map((j) => `${j.status}${j.error ? ':' + j.error : ''}`)
           const after = await s41()
-          r.versions = ['0020', '0030', '0040'].map((no) => after.shots.find((x: { no: string }) => x.no === no)?.panels[0]?.versions.conti.slice(-1)[0]?.file)
-          r.gridFiles = await readdir(join(root(), 'EP01/Conti/S41/_grid')).catch(() => [])
+          r.versions = ['0020', '0030', '0040'].map((no) => after.shots.find((x: { no: string }) => x.no === no)?.panels[0]?.versions.image.slice(-1)[0]?.file)
+          r.gridFiles = await readdir(join(root(), 'EP01/Image/S41/_grid')).catch(() => [])
           // Video 탭
           await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Video')?.click()`)
           await until(`!!document.querySelector('[data-testid=video-view]')`, 4000)
@@ -493,7 +497,7 @@ function createWindow(): BrowserWindow {
           r.saved = { look: p.look, aspect: p.defaults.aspect, contiStyle: p.defaults.contiStyle }
           r.summary = await js(`document.querySelector('[data-testid=look-settings]')?.textContent.slice(0, 80)`)
           // Look 화면
-          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === '컷')?.click()`)
+          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard')?.click()`)
           await until(`!!document.querySelector('[data-testid=look-bar]')`, 4000)
           await js(`[...document.querySelectorAll('[data-seq-tab],header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
           await wait(1500)

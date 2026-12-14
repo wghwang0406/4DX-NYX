@@ -48,7 +48,7 @@ const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-[12px] ${on ? 
 
 /**
  * 앞단 포맷·룩 — 화면비, 해상도(크기), 콘티/룩, 룩 스타일(실사·애니·3D·직접 입력).
- * full: Sources 맨 위 카드 (처음엔 펼친 채, [이대로 시작] 으로 확정) / compact: Look 화면 머리 한 줄.
+ * full: Sources 맨 위 카드 (처음엔 펼친 채, [이대로 시작] 으로 확정) / compact: Storyboard 화면 머리 한 줄.
  */
 export default function LookSettings({ variant = 'full' }: { variant?: 'full' | 'compact' }) {
   const { project, refresh } = useProject()
@@ -128,7 +128,7 @@ export default function LookSettings({ variant = 'full' }: { variant?: 'full' | 
         <div>
           <div className="text-[14px] font-semibold">포맷 · 룩</div>
           <div className="text-[12px] text-muted">
-            {collapsed ? lookSummary(p) : '맨 먼저 정합니다 — 에셋·룩·최종 이미지가 모두 이 화면비·크기·스타일로 만들어집니다. 나중에 Look 화면에서도 바꿀 수 있습니다.'}
+            {collapsed ? lookSummary(p) : '맨 먼저 정합니다 — 에셋·룩·최종 이미지가 모두 이 화면비·크기·스타일로 만들어집니다. 나중에 Storyboard 화면 위 막대에서도 바꿀 수 있습니다.'}
           </div>
         </div>
         {collapsed ? (
