@@ -173,7 +173,7 @@ function VideoPreview({ sequence, unit }: { sequence: Sequence; unit?: VideoUnit
             </div>
           </>
         ) : (
-          <div className="text-[12px] text-white/50">시작 프레임이 없습니다 — Image 에서 이미지를 먼저 만드세요</div>
+          <div className="text-[12px] text-white/50">시작 프레임이 없습니다 — Storyboard / Image 에서 그림을 먼저 만드세요</div>
         )}
       </div>
       <div className="flex h-[64px] shrink-0 items-center gap-1.5 overflow-x-auto px-3 py-2" data-testid="video-preview-versions">
@@ -249,7 +249,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
           <div className="text-[14px] font-semibold">최종 영상 — {sequence.seq}</div>
           <div className="text-[12px] text-muted">
             영상 {units.length}개 · 합계 {durTotal}초 · 화면비 {aspect}
-            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} · 기본 영상 모델은 Image 에서 · 묶기·흐름은 여기서도 고칩니다
+            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} · 기본 영상 모델은 Storyboard / Image 에서 · 묶기·흐름은 여기서도 고칩니다
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -266,7 +266,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
       <div className="min-h-0 overflow-y-auto rounded-lg border border-line bg-panel">
         {!units.length && (
           <div data-testid="video-empty-list" className="flex h-full items-center justify-center px-6 text-center text-[12px] text-muted">
-            영상으로 보낸 컷이 없습니다 — Image 표의 '영상' 칸을 체크하면 여기로 옵니다
+            영상으로 보낸 컷이 없습니다 — Storyboard / Image 표의 '영상' 칸을 체크하면 여기로 옵니다
           </div>
         )}
         {units.map((u) => {
@@ -329,7 +329,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
               </div>
               {isOpen && (
                 <div data-testid="video-unit-detail" className="grid grid-cols-[96px_1fr] items-start gap-x-3 gap-y-2 px-10 pb-3 text-[12px]">
-                  <span className="pt-1 text-muted" title="기본 영상 모델은 Image 에서 정합니다 — 여기서는 이 영상만 다르게">이 영상만</span>
+                  <span className="pt-1 text-muted" title="기본 영상 모델은 Storyboard / Image 에서 정합니다 — 여기서는 이 영상만 다르게">이 영상만</span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button data-video-model="auto" onClick={() => set(u, { model: null })} className={`rounded-md border px-2 py-0.5 ${!u.plan.model ? 'border-accent bg-accent/15' : 'border-line text-muted hover:text-ink'}`}>
                       {defaultModel ? `기본 (${VIDEO_MODELS[defaultModel].label})` : '기본 (자동)'}

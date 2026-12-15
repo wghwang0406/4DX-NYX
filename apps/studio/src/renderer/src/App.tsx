@@ -222,17 +222,15 @@ function Shell() {
     [scene],
   )
 
-  // 탭마다 그 탭의 컷을 고른다 — Storyboard = 보드 컷, Image = 이미지 컷, Video = 영상으로 보낸 컷.
-  // 고른 컷이 이 탭 것이 아니면(종류를 바꿔 넘어갔거나 탭을 옮김) 이 탭의 첫 컷으로. 위의 씬 전환 초기화보다 뒤에 둔다.
+  // 아무 컷도 안 골랐으면 첫 컷을 고른다 — Video 는 영상으로 보낸 컷 중에서. 위의 씬 전환 초기화보다 뒤에 둔다.
   const tabFirst = useMemo(() => {
     const live = sequence?.shots.filter((x) => !x.deleted) ?? []
-    const fits = (x: (typeof live)[number]) =>
-      nav === 'Conti' ? frameKind(x, project) === 'board' : nav === 'Images' ? frameKind(x, project) === 'image' : nav === 'Video' ? !!x.toVideo : true
+    const fits = (x: (typeof live)[number]) => (nav === 'Video' ? !!x.toVideo : true)
     return { first: live.find(fits)?.no ?? null, has: (no: string | null) => !!no && live.some((x) => x.no === no && fits(x)) }
   }, [sequence, project, nav])
   const firstShot = sequence ? tabFirst.first : scene?.shots[0]?.no
   useEffect(() => {
-    if (!(nav === 'Conti' || nav === 'Images' || nav === 'Video')) return
+    if (!(nav === 'Conti' || nav === 'Video')) return
     if (sequence ? tabFirst.has(selectedShot) : selectedShot) return
     if (firstShot) selectShot(firstShot)
   }, [nav, selectedShot, firstShot, selectShot, sequence, tabFirst])
@@ -248,25 +246,37 @@ function Shell() {
   const selShot = sequence?.shots.find((x) => x.no === selectedShot)
   const selKind = selShot ? frameKind(selShot, project) : 'board'
   const showVersions = !!(sequence && selectedShot && selKind === 'board')
+  // 기본 종류가 이미지면 타임라인은 Video 에서만 (이미지 화면엔 필요 없다)
+  const showTimeline = !sequence || project?.look.mode !== 'look'
 
   if (!root && !demoMode()) return <StartScreen />
 
   const workArea =
     nav === 'Conti' ? (
-      // Storyboard = 종류가 '보드' 인 컷: 위 기본 종류·룩 막대 / 왼쪽 컷 표 / 오른쪽 고른 컷 크게·시트 / 아래 버전·타임라인
-      <div className={`grid min-h-0 flex-1 gap-2 p-3 pt-0 ${showVersions ? 'grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)_minmax(0,0.55fr)]'}`}>
+      // Storyboard / Image = 한 화면: 위 기본 종류·룩·엔진(+모델) / 왼쪽 묶기·영상 모델·샷 표(컷마다 종류·영상으로) / 오른쪽 고른 컷 크게(종류대로)·시트 / 아래 버전·타임라인
+      <div
+        className={`grid min-h-0 flex-1 gap-2 p-3 pt-0 ${
+          showVersions ? (showTimeline ? 'grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)_auto]') : showTimeline ? 'grid-rows-[auto_minmax(0,1fr)_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)]'
+        }`}
+      >
         <div className="flex min-w-0 flex-col gap-1.5">
-          {project && <LookSettings variant="compact" />}
+          {project && <LookSettings variant="compact" withModel />}
           {sequence && <ReviewPanel area="shots" seq={sequence.seq} ep={sequence.ep} />}
         </div>
         <div className={`grid min-h-0 gap-3 ${sequence ? 'grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'grid-cols-1'}`}>
-          {sequence && <ShotTable sequence={sequence} kind="board" selectedShot={selectedShot} onSelect={selectShot} />}
+          {sequence && (
+            <div className="flex min-h-0 min-w-0 flex-col gap-2">
+              {selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
+              <VideoModelBar sequence={sequence} shotNo={selectedShot} />
+              <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
+            </div>
+          )}
           <div className="flex min-h-0 flex-col gap-1.5">
             <div className="flex shrink-0 items-center gap-1 text-[11.5px]" data-testid="conti-tabs">
               {(
                 [
                   ['detail', '컷 크게'],
-                  ['sheet', '시트'],
+                  ...(selKind === 'image' ? [] : ([['sheet', '시트']] as const)),
                   ...(scene?.video ? ([['video', '원본 영상']] as const) : []),
                 ] as Array<readonly ['detail' | 'sheet' | 'video', string]>
               ).map(([k, label]) => (
@@ -274,7 +284,7 @@ function Shell() {
                   {label}
                 </button>
               ))}
-              {contiTab === 'sheet' && sequence && (
+              {contiTab === 'sheet' && selKind !== 'image' && sequence && (
                 <button data-testid="sheet-open" onClick={() => setSheetOpen(true)} title="시트 전체를 크게 보고 저장" className="ml-auto flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-[11px] text-muted hover:text-ink">
                   <Maximize2 size={11} /> 크게 보기·저장
                 </button>
@@ -282,16 +292,16 @@ function Shell() {
             </div>
             {videoTab ? (
               <Player scene={scene!} playhead={playhead} onSeek={setPlayhead} playing={playing} onPlayPause={playPause} onEnded={() => setPlaying(false)} sequence={sequence} />
-            ) : contiTab === 'sheet' || !sequence ? (
+            ) : (contiTab === 'sheet' && selKind !== 'image') || !sequence ? (
               sequence ? (
                 <LayoutPreview seq={sequence.seq} mode="single" selectedShot={selectedShot} onSelect={selectShot} onOpenShot={setEditShot} title={project ? `시트 미리보기 · ${lookSummary(project)}` : undefined} className="flex-1" />
               ) : (
                 <SheetPreview scene={scene!} selectedShot={selectedShot} onSelect={selectShot} />
               )
-            ) : selKind === 'board' ? (
-              <ShotDetail scene={scene!} sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
+            ) : selKind === 'image' ? (
+              <ShotPreview sequence={sequence} selectedShot={selectedShot} stage="image" />
             ) : (
-              <EmptyPick text="이 탭에 고른 컷이 없습니다 — 왼쪽 표에서 컷을 고르세요" />
+              <ShotDetail scene={scene!} sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
             )}
           </div>
         </div>
@@ -308,20 +318,7 @@ function Shell() {
           />
         )}
         {showVersions && sequence && selectedShot && <VersionsBar sequence={sequence} selectedShot={selectedShot} />}
-        <Timeline scene={scene!} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={sequence ? changeDuration : undefined} playing={playing} onPlayPause={playPause} />
-      </div>
-    ) : nav === 'Images' && sequence ? (
-      // Image = 종류가 '이미지' 인 컷: 위 기본 종류·룩·엔진(+모델) 막대 / 왼쪽 묶기·영상 모델·컷 표(영상으로 보내기) / 오른쪽 고른 컷 크게 (타임라인은 Video 에)
-      <div className="flex min-h-0 flex-1 flex-col gap-2 p-3 pt-0">
-        <div className="flex min-w-0 flex-col gap-1.5">{project && <LookSettings variant="compact" withModel />}</div>
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
-          <div className="flex min-h-0 min-w-0 flex-col gap-2">
-            {selectedShot && selKind === 'image' && <GroupControls sequence={sequence} shotNo={selectedShot} />}
-            <VideoModelBar sequence={sequence} shotNo={selectedShot} />
-            <ShotTable sequence={sequence} kind="image" selectedShot={selectedShot} onSelect={selectShot} />
-          </div>
-          {selKind === 'image' ? <ShotPreview sequence={sequence} selectedShot={selectedShot} stage="image" /> : <EmptyPick text="이 탭에 고른 컷이 없습니다 — 왼쪽 표에서 컷을 고르세요" />}
-        </div>
+        {showTimeline && <Timeline scene={scene!} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={sequence ? changeDuration : undefined} playing={playing} onPlayPause={playPause} />}
       </div>
     ) : nav === 'Video' && sequence ? (
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_minmax(0,0.5fr)] gap-2 pb-3">
@@ -409,10 +406,6 @@ function EmptyState() {
       </div>
     </div>
   )
-}
-
-function EmptyPick({ text }: { text: string }) {
-  return <section className="flex min-h-0 flex-1 items-center justify-center rounded-lg border border-dashed border-line text-[12px] text-muted">{text}</section>
 }
 
 function ComingSoon({ nav }: { nav: string }) {

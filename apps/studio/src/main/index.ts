@@ -84,9 +84,9 @@ function createWindow(): BrowserWindow {
     if (process.env.CONTI_VIEW) query.view = process.env.CONTI_VIEW // 캡처용: 에셋 이미지 크게 보기 (@태그:뷰)
     if (process.env.CONTI_E2E_ASSET_SEQS || process.env.CONTI_E2E_REVIEW) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_LOOK) Object.assign(query, { nav: 'Sources' })
-    if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Images' })
+    if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Conti' })
     if (process.env.CONTI_E2E_R6) Object.assign(query, { nav: 'Assets' })
-    if (process.env.CONTI_E2E_SHOTEDIT || process.env.CONTI_E2E_MERGE) Object.assign(query, { nav: 'Images' })
+    if (process.env.CONTI_E2E_SHOTEDIT || process.env.CONTI_E2E_MERGE) Object.assign(query, { nav: 'Conti' })
     if (process.env.CONTI_E2E_ASSETCLICK) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_ASSET_EDIT) Object.assign(query, { nav: 'Assets' }) // 에셋 화면 (카드는 접힌 채로 시작)
     if (process.env.CONTI_VIDEO_UI) query.video = '1'
@@ -270,7 +270,7 @@ function createWindow(): BrowserWindow {
       }, 2500)
     })
   } else if (process.env.CONTI_E2E_MERGE) {
-    // Storyboard / Image 분리: 종류를 바꾸면 컷이 다른 탭으로(기록은 남음), Image 의 '영상' 체크 → Video 에 그 컷만, 끝 컷 입력 묶기, 이미지 모델 기본값, Video 레퍼런스 직접 고르기
+    // Storyboard / Image 한 화면: 종류를 바꾸면 그 컷 그림이 보드 ↔ 이미지로(기록은 남음), Image 의 '영상' 체크 → Video 에 그 컷만, 끝 컷 입력 묶기, 이미지 모델 기본값, Video 레퍼런스 직접 고르기
     win.webContents.once('did-finish-load', () => {
       setTimeout(async () => {
         const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-merge.json'
@@ -311,7 +311,11 @@ function createWindow(): BrowserWindow {
           await pick('[data-shot-row="0010"] [data-testid=row-kind]', 'board')
           await wait(800)
           r.frame0010 = (await shot('0010')).frame
-          r.movedOut = !(await js(`!!document.querySelector('[data-shot-row="0010"]')`))
+          r.stillListed = await js(`!!document.querySelector('[data-shot-row="0010"]')`)
+          await js(`document.querySelector('[data-shot-row="0010"]').click()`)
+          await wait(600)
+          r.boardView = await js(`!!document.querySelector('[data-testid=shot-detail]')`)
+          r.imageHistoryOnBoard = await js(`document.querySelectorAll('[data-testid=kind-history-image] button').length`)
           // 영상으로 보내기: 0020, 0030
           for (const no of ['0020', '0030']) await js(`document.querySelector('[data-shot-row="${no}"] [data-testid=row-video]').click()`)
           await wait(800)
@@ -330,15 +334,6 @@ function createWindow(): BrowserWindow {
           }
           r.makeLabel = await js(`document.querySelector('[data-testid=make-by-kind]')?.textContent`)
           r.timelineOnImage = await js(`document.querySelectorAll('button[data-shot]').length`)
-          // Storyboard: 0010 이 여기로, 이미지 기록이 보임, 타임라인 있음
-          await nav('Storyboard')
-          await until(`!!document.querySelector('[data-shot-row="0010"]')`, 4000)
-          await wait(500)
-          r.boardRows = await rows()
-          r.imageHistoryOnBoard = await js(`document.querySelectorAll('[data-testid=kind-history-image] button').length`)
-          r.timelineOnBoard = await js(`document.querySelectorAll('button[data-shot]').length`)
-          r.boardMake = await js(`document.querySelector('[data-testid=make-by-kind]')?.textContent`)
-          await snap('split-board')
           // Video: 보낸 컷(0020 이 든 묶음)만
           await nav('Video')
           await until(`!!document.querySelector('[data-testid=video-view]')`, 4000)
@@ -720,7 +715,7 @@ function createWindow(): BrowserWindow {
           r.saved = { look: p.look, aspect: p.defaults.aspect, contiStyle: p.defaults.contiStyle }
           r.summary = await js(`document.querySelector('[data-testid=look-settings]')?.textContent.slice(0, 80)`)
           // Look 화면
-          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard')?.click()`)
+          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard / Image')?.click()`)
           await until(`!!document.querySelector('[data-testid=look-bar]')`, 4000)
           await js(`[...document.querySelectorAll('[data-seq-tab],header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
           await wait(1500)
@@ -746,7 +741,7 @@ function createWindow(): BrowserWindow {
           await wait(600)
           r.afterChip = (await proj()).look.style
           // Images — 룩 그대로 최종으로
-          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard')?.click()`)
+          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard / Image')?.click()`)
           await until(`!!document.querySelector('[data-testid=promote-look]')`, 4000)
           r.promoteLabel = await js(`document.querySelector('[data-testid=promote-look]').textContent`)
           await click('[data-testid=promote-look]')

@@ -76,11 +76,11 @@ export const demoScenes: Scene[] = [
   },
 ]
 
-export const navItems = ['Sources', 'Assets', 'Conti', 'Images', 'Video'] as const
+export const navItems = ['Sources', 'Assets', 'Conti', 'Video'] as const
 /** 메뉴에 보이는 이름 — Conti 는 샷(설계 표)과 룩(그림)을 한 화면에서 보는 Storyboard (내부 값은 그대로) */
-export const navLabel: Record<(typeof navItems)[number], string> = { Sources: 'Sources', Assets: 'Assets', Conti: 'Storyboard', Images: 'Image', Video: 'Video' }
+export const navLabel: Record<(typeof navItems)[number], string> = { Sources: 'Sources', Assets: 'Assets', Conti: 'Storyboard / Image', Video: 'Video' }
 
 /** 예전 이름(주소·저장값)을 새 이름으로 */
 // Conti Export 는 없어졌다 — 시트 저장은 Conti 화면의 [크게 보기]
-export const legacyNav: Record<string, (typeof navItems)[number]> = { 소스: 'Sources', 에셋: 'Assets', Shots: 'Conti', '샷 분해': 'Conti', 샷: 'Conti', 콘티: 'Conti', 레이아웃: 'Conti', 'Conti Export': 'Conti', Look: 'Conti', 룩: 'Conti', 컷: 'Conti', Storyboard: 'Conti', 'Storyboard / Image': 'Conti', 스토리보드: 'Conti', Image: 'Images', 이미지: 'Images', 영상: 'Video' }
+export const legacyNav: Record<string, (typeof navItems)[number]> = { 소스: 'Sources', 에셋: 'Assets', Shots: 'Conti', '샷 분해': 'Conti', 샷: 'Conti', 콘티: 'Conti', 레이아웃: 'Conti', 'Conti Export': 'Conti', Look: 'Conti', 룩: 'Conti', 컷: 'Conti', Storyboard: 'Conti', 'Storyboard / Image': 'Conti', 스토리보드: 'Conti', Image: 'Conti', Images: 'Conti', 이미지: 'Conti', 영상: 'Video' }
 export type NavItem = (typeof navItems)[number]

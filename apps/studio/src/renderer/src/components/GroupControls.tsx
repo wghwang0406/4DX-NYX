@@ -59,7 +59,7 @@ const clean = (e: unknown) => (e as Error).message.replace(/^Error invoking remo
 
 /**
  * 멀티샷 (영상만) — 고른 컷부터 N컷을 묶고, 묶음마다 영상을 컷으로 / 멀티샷 / 한 테이크로 정한다. 이미지는 언제나 컷마다 한 장.
- * Image 와 Video 양쪽에서 같은 컨트롤 — 어디서 바꿔도 같은 묶음.
+ * Storyboard / Image 와 Video 양쪽에서 같은 컨트롤 — 어디서 바꿔도 같은 묶음.
  */
 export default function GroupControls({ sequence, shotNo }: { sequence: Sequence; shotNo: string | null }) {
   const [err, setErr] = useState<string | null>(null)
