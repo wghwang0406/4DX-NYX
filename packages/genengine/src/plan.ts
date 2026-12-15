@@ -233,8 +233,8 @@ async function planImage(ctx: PlanContext, a: { seq: string; shots: string[]; pi
     rest = { args: { seq: a.seq, shots: nos.slice(1), pilot: false, ...(a.model ? { model: a.model } : {}) }, count: nos.length - 1 }
     nos = nos.slice(0, 1)
   }
-  // 모델 단축명 gpt(기본, = gpt_image_2_5) / nano / cinema / soulcine
-  const model = a.model ? ctx.models.resolve(a.model) : ROUTE.image
+  // 모델 단축명 gpt(기본, = gpt_image_2_5) / nano / cinema / soulcine — 요청 > 프로젝트 기본(defaults.imageModel) > gpt
+  const model = a.model ? ctx.models.resolve(a.model) : project.defaults.imageModel ? ctx.models.resolve(project.defaults.imageModel) : ROUTE.image
   const plans: JobPlan[] = []
   const unanalyzed: string[] = []
   let bgIdx: number | undefined

@@ -71,6 +71,12 @@ export function currentFrameFile(s: Pick<ShotLike, 'panels' | 'stages'>): string
 
 const shotSec = (s: ShotLike) => (s.tc ? (s.tc.outMs - s.tc.inMs) / 1000 : (s.durationSec ?? 2.5))
 
+/** Image 에서 '영상' 으로 보낸 컷이 들어간 단위만 — Video 화면·예상 크레딧이 같은 규칙 */
+export function sentUnits(seq: Pick<Sequence, 'shots'>, units: VideoUnit[]): VideoUnit[] {
+  const sent = new Set(seq.shots.filter((s) => s.toVideo && !s.deleted).map((s) => s.id))
+  return units.filter((u) => u.shots.some((s) => sent.has(s.id)))
+}
+
 /** 시퀀스 → 영상 단위들 (화면 순서). aspect = 프로젝트 화면비 */
 export function videoUnits(seq: Pick<Sequence, 'shots'> & { groups: ShotGroup[] }, aspect: string, defaultModel?: VideoModel): VideoUnit[] {
   const live = (seq.shots as ShotLike[]).filter((s) => !s.deleted)

@@ -59,7 +59,7 @@ const clean = (e: unknown) => (e as Error).message.replace(/^Error invoking remo
 
 /**
  * 멀티샷 (영상만) — 고른 컷부터 N컷을 묶고, 묶음마다 영상을 컷으로 / 멀티샷 / 한 테이크로 정한다. 이미지는 언제나 컷마다 한 장.
- * Storyboard / Image 와 Video 양쪽에서 같은 컨트롤 — 어디서 바꿔도 같은 묶음.
+ * Image 와 Video 양쪽에서 같은 컨트롤 — 어디서 바꿔도 같은 묶음.
  */
 export default function GroupControls({ sequence, shotNo }: { sequence: Sequence; shotNo: string | null }) {
   const [err, setErr] = useState<string | null>(null)
@@ -77,8 +77,7 @@ export default function GroupControls({ sequence, shotNo }: { sequence: Sequence
   if (!g) {
     // 이 컷부터 N컷을 한 번에 — 2~9컷 (씬 끝까지 남은 만큼)
     const left = live.length - i
-    const counts = [2, 3, 4, 5, 6].filter((n) => n <= left)
-    const more = Array.from({ length: Math.max(0, Math.min(9, left) - 6) }, (_, k) => k + 7)
+    const counts = [2].filter((n) => n <= left)
     const groupN = (n: number) => run(() => api.group(sequence.seq, live.slice(i, i + n).map((s) => s.id), { video: 'multishot' }))
     const range = (n: number) => `${shot.no}–${live[i + n - 1]?.no}`
     return (
@@ -90,7 +89,7 @@ export default function GroupControls({ sequence, shotNo }: { sequence: Sequence
         {counts.map((n) => (
           <button
             key={n}
-            data-testid={n === 2 ? 'group-with-next' : `group-n-${n}`}
+            data-testid="group-with-next"
             onClick={() => groupN(n)}
             title={`${range(n)} (${n}컷)을 영상 하나로 묶기 — 이미지는 컷마다 그대로`}
             className={btn}
@@ -98,16 +97,6 @@ export default function GroupControls({ sequence, shotNo }: { sequence: Sequence
             {n}컷
           </button>
         ))}
-        {more.length > 0 && (
-          <select data-testid="group-n-more" value="" onChange={(e) => e.target.value && groupN(Number(e.target.value))} className="rounded border border-line bg-bg px-1 py-0.5 text-[11px] outline-none">
-            <option value="">더…</option>
-            {more.map((n) => (
-              <option key={n} value={n}>
-                {n}컷 ({range(n)})
-              </option>
-            ))}
-          </select>
-        )}
         {counts.length > 0 && (
           <>
             <span className="ml-1">또는</span>

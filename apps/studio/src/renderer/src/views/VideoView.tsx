@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, ChevronDown, ChevronRight, Clapperboard, Coins, Plus, X } from 'lucide-react'
-import { ASSET_VIEWS, VIDEO_MODELS, videoUnits, type Asset, type Sequence, type VideoModel, type VideoUnit } from '@conti/domain'
+import { ASSET_VIEWS, VIDEO_MODELS, sentUnits, videoUnits, type Asset, type Sequence, type VideoModel, type VideoUnit } from '@conti/domain'
 import { fileUrl } from '../data/adapters'
 import { useProject } from '../state/project'
 import { GROUP_COLORS } from '../components/Timeline'
@@ -29,6 +29,71 @@ function autoFlow(u: VideoUnit): string[] {
  * 모델은 비우면 자동(Kling 3.0 기본, 키프레임 3장+·레퍼런스·21:9 면 Seedance). 예상 크레딧은 generate cost(무료)로.
  * 영상 생성 자체는 아직 보류 — 버튼만 있다.
  */
+/**
+ * 레퍼런스 직접 고르기 — 이 에피소드의 모든 에셋(등장체·배경·소품)의 뷰 이미지. 자동 추천 말고 원하는 것을 넣는다.
+ */
+function AssetRefPicker({ assets, chosen, onAdd }: { assets: Asset[]; chosen: string[]; onAdd: (file: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [kind, setKind] = useState<'all' | 'char' | 'loc' | 'prop'>('all')
+  const [q, setQ] = useState('')
+  const items = assets
+    .filter((a) => (kind === 'all' || a.kind === kind) && (!q.trim() || `${a.tag} ${a.nameKo}`.toLowerCase().includes(q.trim().toLowerCase())))
+    .flatMap((a) =>
+      ASSET_VIEWS[a.kind]
+        .map((v) => ({ view: v, ver: [...(a.views[v] ?? [])].sort((x, y) => y.n - x.n)[0] }))
+        .filter((x) => !!x.ver)
+        .map((x) => ({ file: x.ver!.file, label: `${a.nameKo || a.tag} · ${x.view}`, tag: a.tag })),
+    )
+  if (!open)
+    return (
+      <button data-testid="ref-pick-open" onClick={() => setOpen(true)} className="self-start rounded-md border border-line px-2 py-0.5 text-[11.5px] text-muted hover:border-accent hover:text-ink">
+        <Plus size={11} className="mr-1 inline" />
+        에셋에서 직접 고르기
+      </button>
+    )
+  return (
+    <div data-testid="ref-picker" className="rounded-md border border-line bg-bg/60 p-2">
+      <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+        {(
+          [
+            ['all', '전체'],
+            ['char', '등장체'],
+            ['loc', '배경'],
+            ['prop', '소품'],
+          ] as const
+        ).map(([k, label]) => (
+          <button key={k} onClick={() => setKind(k)} className={`rounded px-2 py-0.5 ${kind === k ? 'bg-accent-soft text-ink' : 'text-muted hover:text-ink'}`}>
+            {label}
+          </button>
+        ))}
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름 검색" className="w-32 rounded border border-line bg-bg px-1.5 py-0.5 outline-none focus:border-accent" />
+        <button onClick={() => setOpen(false)} className="ml-auto text-muted hover:text-ink">
+          <X size={12} />
+        </button>
+      </div>
+      <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto">
+        {items.map((it) => {
+          const has = chosen.includes(it.file)
+          return (
+            <button
+              key={it.file}
+              data-ref-pick={it.tag}
+              disabled={has}
+              onClick={() => onAdd(it.file)}
+              title={has ? `${it.label} — 이미 넣음` : `${it.label} — 레퍼런스로 넣기`}
+              className={`relative h-14 w-14 shrink-0 overflow-hidden rounded border ${has ? 'border-accent opacity-50' : 'border-line hover:border-accent'}`}
+            >
+              <img src={fileUrl(it.file)} alt="" className="h-full w-full object-cover" draggable={false} />
+              <span className="absolute inset-x-0 bottom-0 truncate bg-black/70 px-0.5 text-[8.5px] text-white">{it.label}</span>
+            </button>
+          )
+        })}
+        {!items.length && <span className="text-[11px] text-muted">이미지가 있는 에셋이 없습니다 — Assets 에서 시트를 먼저 만드세요</span>}
+      </div>
+    </div>
+  )
+}
+
 /**
  * 흐름과 연출 메모를 한 글로 — 비어 있으면 자동 흐름(형식·컷별 시간·내용)으로 채워 두고, 고쳐 쓰면 그 글이 영상 프롬프트의 바탕이 된다.
  * [자동 흐름으로] = 고친 글을 버리고 지금 묶음·컷 길이로 다시 채움.
@@ -108,7 +173,7 @@ function VideoPreview({ sequence, unit }: { sequence: Sequence; unit?: VideoUnit
             </div>
           </>
         ) : (
-          <div className="text-[12px] text-white/50">시작 프레임이 없습니다 — Storyboard / Image 에서 그림을 먼저 만드세요</div>
+          <div className="text-[12px] text-white/50">시작 프레임이 없습니다 — Image 에서 이미지를 먼저 만드세요</div>
         )}
       </div>
       <div className="flex h-[64px] shrink-0 items-center gap-1.5 overflow-x-auto px-3 py-2" data-testid="video-preview-versions">
@@ -132,7 +197,8 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
   const { project } = useProject()
   const aspect = project?.defaults.aspect ?? '16:9'
   const defaultModel = project?.defaults.videoModel
-  const units = useMemo(() => videoUnits(sequence, aspect, defaultModel), [sequence, aspect, defaultModel])
+  // Image 에서 '영상' 으로 보낸 컷만
+  const units = useMemo(() => sentUnits(sequence, videoUnits(sequence, aspect, defaultModel)), [sequence, aspect, defaultModel])
   const [open, setOpen] = useState<string | null>(null)
   const [assets, setAssets] = useState<Asset[]>([])
   const [est, setEst] = useState<{ units: Array<{ id: string; credits?: number; error?: string }>; total: number; balance?: number } | null>(null)
@@ -183,7 +249,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
           <div className="text-[14px] font-semibold">최종 영상 — {sequence.seq}</div>
           <div className="text-[12px] text-muted">
             영상 {units.length}개 · 합계 {durTotal}초 · 화면비 {aspect}
-            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} · 기본 영상 모델은 Storyboard / Image 에서 · 묶기·흐름은 여기서도 고칩니다
+            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} · 기본 영상 모델은 Image 에서 · 묶기·흐름은 여기서도 고칩니다
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -198,7 +264,11 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
       {err && <div className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-[12px] text-red-300">{err}</div>}
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-3">
       <div className="min-h-0 overflow-y-auto rounded-lg border border-line bg-panel">
-        {!units.length && <div className="flex h-full items-center justify-center text-[12px] text-muted">샷이 없습니다 — Storyboard 에서 샷 분해를 먼저 하세요</div>}
+        {!units.length && (
+          <div data-testid="video-empty-list" className="flex h-full items-center justify-center px-6 text-center text-[12px] text-muted">
+            영상으로 보낸 컷이 없습니다 — Image 표의 '영상' 칸을 체크하면 여기로 옵니다
+          </div>
+        )}
         {units.map((u) => {
           const anchor = u.shots[0]
           const isOpen = open === u.id
@@ -259,7 +329,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
               </div>
               {isOpen && (
                 <div data-testid="video-unit-detail" className="grid grid-cols-[96px_1fr] items-start gap-x-3 gap-y-2 px-10 pb-3 text-[12px]">
-                  <span className="pt-1 text-muted" title="기본 영상 모델은 Storyboard / Image 에서 정합니다 — 여기서는 이 영상만 다르게">이 영상만</span>
+                  <span className="pt-1 text-muted" title="기본 영상 모델은 Image 에서 정합니다 — 여기서는 이 영상만 다르게">이 영상만</span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button data-video-model="auto" onClick={() => set(u, { model: null })} className={`rounded-md border px-2 py-0.5 ${!u.plan.model ? 'border-accent bg-accent/15' : 'border-line text-muted hover:text-ink'}`}>
                       {defaultModel ? `기본 (${VIDEO_MODELS[defaultModel].label})` : '기본 (자동)'}
@@ -308,7 +378,8 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                       ))}
                       {!caps.refs && <span className="text-[11px] text-muted">{caps.label} 는 레퍼런스를 못 씁니다 (넣으면 자동 모드에서 Seedance 로 바뀝니다)</span>}
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10.5px] text-muted">추천</span>
                       {refCandidates(u)
                         .filter((c) => !u.plan.refs.includes(c.file))
                         .slice(0, 8)
@@ -319,6 +390,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                           </button>
                         ))}
                     </div>
+                    <AssetRefPicker assets={assets} chosen={u.plan.refs} onAdd={(file) => set(u, { refs: [...u.plan.refs, file] })} />
                   </div>
                   <span className="pt-1 text-muted" title="멀티샷·한 테이크로 묶거나 풀면 아래 흐름도 바뀝니다">묶기</span>
                   <div className="pt-0.5">

@@ -64,7 +64,7 @@ export interface Api {
     busy(): Promise<{ jobs: number }>
     forgetRecent(root: string): Promise<Array<{ root: string; title: string; code: string; openedAt: number }>>
     /** videoModel: null = 자동(규칙)으로 되돌림 */
-    setDefaults(patch: { imageEngine?: 'higgsfield' | 'codex'; contiStyle?: 'sketch' | 'cinematic'; videoModel?: string | null }): Promise<Project>
+    setDefaults(patch: { imageEngine?: 'higgsfield' | 'codex'; contiStyle?: 'sketch' | 'cinematic'; videoModel?: string | null; imageModel?: string | null }): Promise<Project>
     /** 앞단 포맷·룩 (화면비·해상도·콘티/룩·스타일·확정) */
     setLook(patch: LookPatch): Promise<Project>
   }
@@ -173,6 +173,8 @@ export interface LookPatch {
 export interface ShotEditPatch {
   /** 스토리보드 / 이미지 — null 이면 프로젝트 기본 */
   frame?: 'board' | 'image' | null
+  /** 영상으로 보내기 */
+  toVideo?: boolean
   sizeCode?: string | null
   angle?: string | null
   cameraMove?: string | null

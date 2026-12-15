@@ -46,7 +46,10 @@ export function sequenceToScene(seq: Sequence, projectTitle: string, view: 'cont
   const dialogue: DialogueLine[] = []
   const camera: CameraBlock[] = []
 
-  for (const s of seq.shots.filter((x) => !x.deleted)) {
+  // Video 타임라인 = 영상으로 보낸 컷 (멀티샷·한 테이크 묶음이면 묶음 전체)
+  const sentIds = new Set(seq.shots.filter((x) => x.toVideo && !x.deleted).map((x) => x.id))
+  for (const g of seq.groups) if (g.video !== 'cuts' && g.shotIds.some((id) => sentIds.has(id))) g.shotIds.forEach((id) => sentIds.add(id))
+  for (const s of seq.shots.filter((x) => !x.deleted && (view !== 'video' || sentIds.has(x.id)))) {
     let tIn: number
     let tOut: number
     if (s.tc) {

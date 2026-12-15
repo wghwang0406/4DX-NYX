@@ -37,7 +37,7 @@ async function splitGridImage(abs: string, rows: number, cols: number): Promise<
 
 const SPEND_LABEL: Record<string, string> = { conti_generate: '룩(콘티)', assets_generate: '에셋 시트', image_generate: '최종 이미지', image_edit: '이미지 수정', panel_restyle: '다시 그리기' }
 const spendTarget = (v: SpendRequestView, shotNo?: string) => ({
-  nav: v.kind === 'assets_generate' ? 'Assets' : v.kind === 'image_generate' ? 'Conti' : 'Conti',
+  nav: v.kind === 'assets_generate' ? 'Assets' : v.kind === 'image_generate' ? 'Images' : 'Conti',
   seq: v.seq,
   shotNo: shotNo ?? v.shots?.[0],
 })

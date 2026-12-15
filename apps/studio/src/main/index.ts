@@ -84,9 +84,9 @@ function createWindow(): BrowserWindow {
     if (process.env.CONTI_VIEW) query.view = process.env.CONTI_VIEW // 캡처용: 에셋 이미지 크게 보기 (@태그:뷰)
     if (process.env.CONTI_E2E_ASSET_SEQS || process.env.CONTI_E2E_REVIEW) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_LOOK) Object.assign(query, { nav: 'Sources' })
-    if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Conti' })
+    if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Images' })
     if (process.env.CONTI_E2E_R6) Object.assign(query, { nav: 'Assets' })
-    if (process.env.CONTI_E2E_SHOTEDIT || process.env.CONTI_E2E_MERGE) Object.assign(query, { nav: 'Conti' })
+    if (process.env.CONTI_E2E_SHOTEDIT || process.env.CONTI_E2E_MERGE) Object.assign(query, { nav: 'Images' })
     if (process.env.CONTI_E2E_ASSETCLICK) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_ASSET_EDIT) Object.assign(query, { nav: 'Assets' }) // 에셋 화면 (카드는 접힌 채로 시작)
     if (process.env.CONTI_VIDEO_UI) query.video = '1'
@@ -270,7 +270,7 @@ function createWindow(): BrowserWindow {
       }, 2500)
     })
   } else if (process.env.CONTI_E2E_MERGE) {
-    // Storyboard = 스토리보드 + 이미지: 메뉴에 Images 없음, 컷 종류 바꾸기 → 고른 컷 크게가 이미지로, [고른 종류대로 만들기] → 카드 두 장(스케치·이미지), 한글 묘사 → 영문 Action
+    // Storyboard / Image 분리: 종류를 바꾸면 컷이 다른 탭으로(기록은 남음), Image 의 '영상' 체크 → Video 에 그 컷만, 끝 컷 입력 묶기, 이미지 모델 기본값, Video 레퍼런스 직접 고르기
     win.webContents.once('did-finish-load', () => {
       setTimeout(async () => {
         const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-merge.json'
@@ -286,51 +286,75 @@ function createWindow(): BrowserWindow {
         }
         const snap = async (name: string) => shots && writeFile(join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG())
         const pick = (sel: string, v: string) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+        const type = (sel: string, v: string) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
+        const nav = (title: string) => js(`[...document.querySelectorAll('nav button')].find(b => b.title === ${JSON.stringify(title)})?.click()`)
+        const rows = () => js(`[...document.querySelectorAll('[data-shot-row]')].map(e => e.dataset.shotRow)`)
         const { readFile } = await import('node:fs/promises')
-        const shot = async (no: string) => (JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/episodes/EP01/sequences/S41.json'), 'utf8')).shots as Array<Record<string, unknown> & { no: string }>).find((x) => x.no === no)!
+        const seqJson = async () => JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/episodes/EP01/sequences/S41.json'), 'utf8'))
+        const shot = async (no: string) => ((await seqJson()).shots as Array<Record<string, unknown> & { no: string }>).find((x) => x.no === no)!
         const r: Record<string, unknown> = {}
         try {
           await js(`[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
           await until(`!!document.querySelector('[data-shot-row="0040"]')`, 6000)
           r.nav = await js(`[...document.querySelectorAll('nav button')].map(b => b.title).filter(Boolean)`)
-          r.lookBar = await js(`document.querySelector('[data-testid=look-bar]')?.textContent.slice(0, 80)`)
-          r.picked = await pick('[data-shot-row="0040"] [data-testid=row-kind]', 'image')
-          await wait(800)
+          r.imageRows = (await rows()).length
+          // 0010 = 보드 스케치 + 이미지 둘 다 있는 컷 → Image 에서 보드 기록이 보임
+          await js(`document.querySelector('[data-shot-row="0010"]').click()`)
+          await wait(600)
+          r.boardHistoryOnImage = await js(`document.querySelectorAll('[data-testid=kind-history-conti] button').length`)
+          await snap('split-image')
+          // 이미지 모델 기본값
+          r.modelPicked = await pick('[data-testid=image-model-default]', 'nano')
+          await wait(600)
+          r.imageModel = JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/project.json'), 'utf8')).defaults.imageModel
+          // 0010 → 보드 : Image 에서 빠지고 Storyboard 로
           await pick('[data-shot-row="0010"] [data-testid=row-kind]', 'board')
           await wait(800)
-          r.frame = [(await shot('0040')).frame, (await shot('0010')).frame]
-          await js(`document.querySelector('[data-shot-row="0040"]').click()`)
-          await until(`document.querySelector('[data-testid=shot-preview]')?.dataset.stage === 'image'`, 4000)
-          r.preview = await js(`document.querySelector('[data-testid=shot-preview]')?.dataset.stage ?? 'detail'`)
-          r.videoBar = await js(`!!document.querySelector('[data-testid=video-model-bar]')`)
-          r.sheetTabOnImage = await js(`!!document.querySelector('[data-conti-tab=sheet]')`)
-          await js(`document.querySelector('[data-shot-row="0010"]').click()`)
-          await wait(500)
-          r.sheetTabOnBoard = await js(`!!document.querySelector('[data-conti-tab=sheet]')`)
-          await js(`document.querySelector('[data-shot-row="0040"]').click()`)
-          await wait(500)
-          await snap('merge-image-row')
-          // 고른 컷을 한 번 더 누르면 펼친 칸이 닫힘
-          r.openBefore = await js(`!!document.querySelector('[data-shot-row="0040"][data-open]') && !!document.querySelector('[data-testid=shot-editor]')`)
-          await js(`document.querySelector('[data-shot-row="0040"]').click()`)
-          await wait(300)
-          r.openAfter = await js(`!!document.querySelector('[data-shot-row="0040"][data-open]') || !!document.querySelector('[data-testid=shot-editor]')`)
-          r.timeline = await js(`!!document.querySelector('[data-testid=timeline]') || document.querySelectorAll('button[data-shot]').length`)
-          // 끝 컷 번호를 쳐서 묶기 — 0040 부터 0060 까지
-          await js(`(() => { const el = document.querySelector('[data-testid=group-to]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '60'); el.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
+          r.frame0010 = (await shot('0010')).frame
+          r.movedOut = !(await js(`!!document.querySelector('[data-shot-row="0010"]')`))
+          // 영상으로 보내기: 0020, 0030
+          for (const no of ['0020', '0030']) await js(`document.querySelector('[data-shot-row="${no}"] [data-testid=row-video]').click()`)
+          await wait(800)
+          r.toVideo = [(await shot('0020')).toVideo, (await shot('0030')).toVideo, (await shot('0040')).toVideo ?? false]
+          // 0020 부터 끝 컷 입력 → 0040 까지
+          await js(`document.querySelector('[data-shot-row="0020"]').click()`)
+          await until(`!!document.querySelector('[data-testid=group-to]')`, 3000)
+          r.groupButtons = await js(`[...document.querySelectorAll('[data-testid=group-controls] button')].map(b => b.textContent.trim())`)
+          await type('[data-testid=group-to]', '40')
           await wait(200)
           await js(`document.querySelector('[data-testid=group-to-go]').click()`)
           await wait(800)
           {
-            const q = JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/episodes/EP01/sequences/S41.json'), 'utf8'))
+            const q = await seqJson()
             r.typedGroup = (q.groups ?? []).map((g: { shotIds: string[] }) => g.shotIds.map((id) => q.shots.find((x: { id: string; no: string }) => x.id === id)?.no).join(','))
           }
           r.makeLabel = await js(`document.querySelector('[data-testid=make-by-kind]')?.textContent`)
-          await js(`document.querySelector('[data-testid=make-by-kind]').click()`)
-          await until(`[...document.querySelectorAll('div')].filter(d => d.children.length === 0 && /장 생성$/.test(d.textContent)).length >= 2`, 15000)
-          r.cards = await js(`[...document.querySelectorAll('div')].filter(d => d.children.length === 0 && /장 생성$/.test(d.textContent)).map(d => d.textContent)`)
-          r.action0040 = ((await shot('0040')).promptSlots as Record<string, string> | undefined)?.actionStateEn
-          await snap('merge-cards')
+          r.timelineOnImage = await js(`document.querySelectorAll('button[data-shot]').length`)
+          // Storyboard: 0010 이 여기로, 이미지 기록이 보임, 타임라인 있음
+          await nav('Storyboard')
+          await until(`!!document.querySelector('[data-shot-row="0010"]')`, 4000)
+          await wait(500)
+          r.boardRows = await rows()
+          r.imageHistoryOnBoard = await js(`document.querySelectorAll('[data-testid=kind-history-image] button').length`)
+          r.timelineOnBoard = await js(`document.querySelectorAll('button[data-shot]').length`)
+          r.boardMake = await js(`document.querySelector('[data-testid=make-by-kind]')?.textContent`)
+          await snap('split-board')
+          // Video: 보낸 컷(0020 이 든 묶음)만
+          await nav('Video')
+          await until(`!!document.querySelector('[data-testid=video-view]')`, 4000)
+          await wait(600)
+          r.videoUnits = await js(`[...document.querySelectorAll('[data-video-unit]')].map(e => e.dataset.videoUnit + ':' + e.dataset.format)`)
+          await js(`document.querySelector('[data-video-shot="0020"]')?.click()`)
+          await until(`!!document.querySelector('[data-testid=video-unit-detail]')`, 3000)
+          r.videoGroupButtons = await js(`[...document.querySelectorAll('[data-testid=video-unit-detail] [data-testid=group-controls] button')].map(b => b.textContent.trim())`)
+          await js(`document.querySelector('[data-testid=ref-pick-open]').click()`)
+          await until(`!!document.querySelector('[data-testid=ref-picker]')`, 2000)
+          r.pickCount = await js(`document.querySelectorAll('[data-ref-pick]').length`)
+          r.pickTags = await js(`[...new Set([...document.querySelectorAll('[data-ref-pick]')].map(b => b.dataset.refPick))].length`)
+          await js(`document.querySelectorAll('[data-ref-pick]')[0].click()`)
+          await wait(700)
+          r.refsSaved = (((await shot('0020')).videoPlan as { refs?: string[] } | undefined)?.refs ?? []).length
+          await snap('split-video')
         } catch (e) {
           r.error = String((e as Error).stack ?? e)
         }
@@ -564,10 +588,13 @@ function createWindow(): BrowserWindow {
           await js(`[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
           await until(`!!document.querySelector('[data-shot-row="0020"]')`, 6000)
           await click('[data-shot-row="0020"]')
-          await until(`!!document.querySelector('[data-testid=group-n-3]')`, 3000)
+          await until(`!!document.querySelector('[data-testid=group-to]')`, 3000)
           r.groupButtons = await js(`document.querySelector('[data-testid=group-controls]')?.textContent`)
           await snap('multi-0')
-          await click('[data-testid=group-n-3]') // 0020 부터 3컷을 한 번에
+          // 0020 부터 0040 까지 (끝 컷 입력)
+          await js(`(() => { const el = document.querySelector('[data-testid=group-to]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '0040'); el.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
+          await wait(200)
+          await click('[data-testid=group-to-go]')
           await until(`!!document.querySelector('[data-testid=group-add-next]')`, 3000)
           await wait(300)
           r.noImageGrid = !(await js(`!!document.querySelector('[data-group-image]')`))
@@ -609,7 +636,9 @@ function createWindow(): BrowserWindow {
           const dp = await h.spendPreview(dr.requestId)
           r.direct = { notes: dp.notes, refs: dp.items.find((x) => x.target.includes('0050'))?.refs, prompt: dp.items.find((x) => x.target.includes('0050'))?.prompt.split('\n').slice(0, 3) }
           await h.spendDecide(dr.requestId, 'rejected')
-          // Video 탭
+          // 전부 영상으로 보내고 Video 탭
+          await click('[data-testid=video-all]')
+          await wait(1500)
           await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Video')?.click()`)
           await until(`!!document.querySelector('[data-testid=video-view]')`, 4000)
           await wait(600)
@@ -691,7 +720,7 @@ function createWindow(): BrowserWindow {
           r.saved = { look: p.look, aspect: p.defaults.aspect, contiStyle: p.defaults.contiStyle }
           r.summary = await js(`document.querySelector('[data-testid=look-settings]')?.textContent.slice(0, 80)`)
           // Look 화면
-          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard / Image')?.click()`)
+          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard')?.click()`)
           await until(`!!document.querySelector('[data-testid=look-bar]')`, 4000)
           await js(`[...document.querySelectorAll('[data-seq-tab],header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
           await wait(1500)
@@ -717,7 +746,7 @@ function createWindow(): BrowserWindow {
           await wait(600)
           r.afterChip = (await proj()).look.style
           // Images — 룩 그대로 최종으로
-          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard / Image')?.click()`)
+          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard')?.click()`)
           await until(`!!document.querySelector('[data-testid=promote-look]')`, 4000)
           r.promoteLabel = await js(`document.querySelector('[data-testid=promote-look]').textContent`)
           await click('[data-testid=promote-look]')

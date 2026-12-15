@@ -50,7 +50,7 @@ const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-[12px] ${on ? 
  * 앞단 포맷·룩 — 화면비, 해상도(크기), 콘티/룩, 룩 스타일(실사·애니·3D·직접 입력).
  * full: Sources 맨 위 카드 (처음엔 펼친 채, [이대로 시작] 으로 확정) / compact: Storyboard 화면 머리 한 줄.
  */
-export default function LookSettings({ variant = 'full' }: { variant?: 'full' | 'compact' }) {
+export default function LookSettings({ variant = 'full', withModel }: { variant?: 'full' | 'compact'; /** Image 화면: Higgsfield 이미지 모델도 */ withModel?: boolean }) {
   const { project, refresh } = useProject()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -116,7 +116,7 @@ export default function LookSettings({ variant = 'full' }: { variant?: 'full' | 
         </span>
         {busy && <Loader2 size={12} className="animate-spin text-muted" />}
         <span className="ml-auto">
-          <EngineSwitch compact />
+          <EngineSwitch compact withModel={withModel} />
         </span>
         {customBox}
         {err && <span className="text-warn">{err}</span>}

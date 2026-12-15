@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Paperclip, Send, Sparkles, FileImage, Square, Wrench, Check, AlertTriangle } from 'lucide-react'
 import type { Scene } from '../data/sampleScene'
 import type { AgentAvailability, AgentKind, ChatMessage, JobView, SpendPreview, SpendRequestView, ThreadInfo, UsageView } from '../../../shared/agent-ipc'
+import { useProject } from '../state/project'
+import { IMAGE_MODELS } from './EngineSwitch'
 
 interface Props {
   scene: Scene | null
@@ -281,6 +283,7 @@ function SpendCard({
   // 이미지(콘티 → 최종) 요청의 Higgsfield 모델 (GenConti2Img: gpt 기본 / nano / cinema / soulcine)
   const isImage = req.kind === 'image_generate'
   const [model, setModel] = useState<string | undefined>()
+  const { project } = useProject()
   const analyzing = isImage && req.analysis?.state === 'running'
   // 분석은 30초 안팎 걸린다 — 진행 중임이 보이게 초를 센다
   const [elapsed, setElapsed] = useState(0)
@@ -421,11 +424,13 @@ function SpendCard({
       {waiting && isImage && curEngine === 'higgsfield' && (
         <label className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-muted">
           모델
-          <select value={model ?? 'gpt'} onChange={(e) => setModel(e.target.value)} className="rounded border border-line bg-bg px-1 py-0.5 text-[11.5px] text-ink outline-none" data-testid="image-model">
-            <option value="gpt">GPT Image 2.5 (기본)</option>
-            <option value="nano">Nano Banana Pro</option>
-            <option value="cinema">Cinematic Studio</option>
-            <option value="soulcine">Soul Cinema</option>
+          <select value={model ?? project?.defaults.imageModel ?? 'gpt'} onChange={(e) => setModel(e.target.value)} className="rounded border border-line bg-bg px-1 py-0.5 text-[11.5px] text-ink outline-none" data-testid="image-model">
+            {IMAGE_MODELS.map((m) => (
+              <option key={m.v} value={m.v}>
+                {m.label}
+                {m.v === (project?.defaults.imageModel ?? 'gpt') ? ' (기본)' : ''}
+              </option>
+            ))}
           </select>
         </label>
       )}

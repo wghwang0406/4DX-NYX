@@ -3,6 +3,7 @@ import { History, RefreshCw, Check, AlertTriangle, Brush } from 'lucide-react'
 import type { Sequence } from '@conti/domain'
 import { fileUrl } from '../data/adapters'
 import { useProject } from '../state/project'
+import KindHistory from './KindHistory'
 
 interface Props {
   sequence: Sequence
@@ -84,6 +85,7 @@ export default function VersionsBar({ sequence, selectedShot }: Props) {
         ))}
         {!versions.length && <span className="text-[11.5px] text-muted">생성하면 여기에 버전이 쌓입니다. 이전 버전은 지워지지 않습니다.</span>}
       </div>
+      <KindHistory shot={shot} of="image" />
       {err && (
         <span className="flex items-center gap-1 text-[11px] text-red-300">
           <AlertTriangle size={12} /> {err}

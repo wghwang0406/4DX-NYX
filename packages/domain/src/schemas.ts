@@ -135,6 +135,8 @@ export const Shot = z.object({
   deleted: z.boolean().optional(),
   /** 이 컷을 무엇으로 뽑나 — board = 스토리보드(흑백 스케치), image = 이미지(룩 스타일 완성). 없으면 프로젝트 기본(look.mode) */
   frame: z.enum(['board', 'image']).optional(),
+  /** Image 에서 골라 영상으로 보낸 컷 — Video 에는 이 컷(이 들어간 영상 단위)만 나온다 */
+  toVideo: z.boolean().optional(),
   /** 영상 설정 (영상 단위의 첫 컷에만) — video.ts */
   videoPlan: VideoPlan.optional(),
 })
@@ -263,6 +265,8 @@ export const Project = z.object({
       imageEngine: z.enum(['higgsfield', 'codex']).default('higgsfield'),
       /** 영상 기본 모델 — 비우면 자동(규칙). 영상 단위마다 따로 고를 수 있다 */
       videoModel: VideoModel.optional(),
+      /** Higgsfield 이미지 모델 기본값 (단축명 gpt·nano·cinema·soulcine) — 비우면 gpt(GPT Image 2.5). 스토리보드는 언제나 GPT Image 2.5 */
+      imageModel: z.string().optional(),
     })
     .default({ aspect: '16:9', contiStyle: 'sketch', quality: 'high', autoApproveCount: 0, dailyCap: 200, imageEngine: 'higgsfield' }),
   /**
