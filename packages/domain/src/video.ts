@@ -4,7 +4,7 @@
 import { z } from 'zod'
 import type { Sequence, Shot, ShotGroup } from './schemas'
 
-export const VideoModel = z.enum(['kling3_0', 'seedance_2_0', 'seedance_2_5'])
+export const VideoModel = z.enum(['kling3_0', 'seedance_2_0', 'seedance_2_5', 'cinematic_studio_video_4_0', 'cinematic_studio_video_3_5', 'cinematic_studio_3_0'])
 export type VideoModel = z.infer<typeof VideoModel>
 
 export const VideoPlan = z.object({
@@ -22,10 +22,18 @@ export const VideoPlan = z.object({
 })
 export type VideoPlan = z.infer<typeof VideoPlan>
 
-export const VIDEO_MODELS: Record<VideoModel, { label: string; aspects: string[]; maxImages: number; refs: boolean; maxRes: string }> = {
-  kling3_0: { label: 'Kling 3.0', aspects: ['16:9', '9:16', '1:1'], maxImages: 2, refs: false, maxRes: '1080p' },
-  seedance_2_0: { label: 'Seedance 2.0', aspects: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], maxImages: 9, refs: true, maxRes: '4k' },
-  seedance_2_5: { label: 'Seedance 2.5', aspects: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], maxImages: 30, refs: true, maxRes: '1080p' },
+/**
+ * Higgsfield 영상 모델 — agent-bundle/models.json caps 의 사본 (화면·규칙용). 고칠 땐 models.json 과 같이.
+ * multiShots = 모델이 한 영상 안의 여러 컷(멀티샷)을 직접 지원
+ */
+const WIDE = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
+export const VIDEO_MODELS: Record<VideoModel, { label: string; family: 'Kling' | 'Seedance' | 'Cinematic Studio'; aspects: string[]; maxImages: number; refs: boolean; maxRes: string; multiShots?: boolean; note?: string }> = {
+  kling3_0: { label: 'Kling 3.0', family: 'Kling', aspects: ['16:9', '9:16', '1:1'], maxImages: 2, refs: false, maxRes: '1080p', note: '시작·끝 프레임만, 레퍼런스·21:9 없음' },
+  seedance_2_0: { label: 'Seedance 2.0', family: 'Seedance', aspects: WIDE, maxImages: 9, refs: true, maxRes: '4k', note: '레퍼런스 9장까지, 4K' },
+  seedance_2_5: { label: 'Seedance 2.5', family: 'Seedance', aspects: WIDE, maxImages: 30, refs: true, maxRes: '1080p', note: '레퍼런스 30장까지, 1080p 상한' },
+  cinematic_studio_video_4_0: { label: 'Cinematic Studio Video 4.0', family: 'Cinematic Studio', aspects: WIDE, maxImages: 30, refs: true, maxRes: '1080p', note: 'Seedance 2.5 와 같은 엔진' },
+  cinematic_studio_video_3_5: { label: 'Cinematic Studio Video 3.5', family: 'Cinematic Studio', aspects: WIDE, maxImages: 9, refs: true, maxRes: '1080p', multiShots: true, note: '멀티샷 지원' },
+  cinematic_studio_3_0: { label: 'Cinematic Studio 3.0', family: 'Cinematic Studio', aspects: WIDE, maxImages: 15, refs: true, maxRes: '4k', multiShots: true, note: '멀티샷 지원, 4K' },
 }
 
 type ShotLike = Pick<Shot, 'id' | 'no' | 'deleted' | 'durationSec' | 'tc' | 'actionKo' | 'dialogue'> & {
@@ -64,7 +72,7 @@ export function currentFrameFile(s: Pick<ShotLike, 'panels' | 'stages'>): string
 const shotSec = (s: ShotLike) => (s.tc ? (s.tc.outMs - s.tc.inMs) / 1000 : (s.durationSec ?? 2.5))
 
 /** 시퀀스 → 영상 단위들 (화면 순서). aspect = 프로젝트 화면비 */
-export function videoUnits(seq: Pick<Sequence, 'shots'> & { groups: ShotGroup[] }, aspect: string): VideoUnit[] {
+export function videoUnits(seq: Pick<Sequence, 'shots'> & { groups: ShotGroup[] }, aspect: string, defaultModel?: VideoModel): VideoUnit[] {
   const live = (seq.shots as ShotLike[]).filter((s) => !s.deleted)
   const units: VideoUnit[] = []
   const used = new Set<string>()
@@ -86,7 +94,10 @@ export function videoUnits(seq: Pick<Sequence, 'shots'> & { groups: ShotGroup[] 
     let model: VideoModel
     let autoReason: string | undefined
     if (plan.model) model = plan.model
-    else if (keyframes.length >= 3) {
+    else if (defaultModel) {
+      model = defaultModel
+      autoReason = '프로젝트 기본 모델'
+    } else if (keyframes.length >= 3) {
       model = 'seedance_2_0'
       autoReason = `키프레임 ${keyframes.length}장 → Seedance (Kling 은 시작·끝 2장까지)`
     } else if (plan.refs.length) {
@@ -116,5 +127,7 @@ export function videoParams(u: Pick<VideoUnit, 'model' | 'durationSec' | 'plan'>
   const ar = caps.aspects.includes(aspect) ? aspect : '16:9'
   if (u.model === 'kling3_0') return { aspect_ratio: ar, duration: String(u.durationSec), mode: 'std', sound: u.plan.sound ? 'on' : 'off' }
   if (u.model === 'seedance_2_0') return { aspect_ratio: ar, duration: String(u.durationSec), resolution: '1080p', generate_audio: String(u.plan.sound) }
-  return { aspect_ratio: ar, duration: String(u.durationSec), resolution: '1080p', mode: 'omni_reference' }
+  if (u.model === 'seedance_2_5' || u.model === 'cinematic_studio_video_4_0') return { aspect_ratio: ar, duration: String(u.durationSec), resolution: '1080p', mode: 'omni_reference' }
+  // Cinematic Studio 3.x — 길이를 꼭 준다 (기본 15초면 요금이 세 배)
+  return { aspect_ratio: ar, duration: String(u.durationSec), resolution: '1080p' }
 }

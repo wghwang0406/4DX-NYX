@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { VideoPlan } from './video'
+import { VideoModel, VideoPlan } from './video'
 
 // ── 공통 ───────────────────────────────────────────────────────────────────
 
@@ -257,6 +257,8 @@ export const Project = z.object({
       dailyCap: z.number().int().default(200),
       /** 이미지 생성 엔진 기본값: higgsfield(크레딧) / codex(로그인한 Codex 의 GPT 이미지) — 승인 카드에서 요청마다 바꿀 수 있다 */
       imageEngine: z.enum(['higgsfield', 'codex']).default('higgsfield'),
+      /** 영상 기본 모델 — 비우면 자동(규칙). 영상 단위마다 따로 고를 수 있다 */
+      videoModel: VideoModel.optional(),
     })
     .default({ aspect: '16:9', contiStyle: 'sketch', quality: 'high', autoApproveCount: 0, dailyCap: 200, imageEngine: 'higgsfield' }),
   /**

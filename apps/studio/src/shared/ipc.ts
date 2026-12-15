@@ -63,7 +63,8 @@ export interface Api {
     close(): Promise<void>
     busy(): Promise<{ jobs: number }>
     forgetRecent(root: string): Promise<Array<{ root: string; title: string; code: string; openedAt: number }>>
-    setDefaults(patch: { imageEngine?: 'higgsfield' | 'codex'; contiStyle?: 'sketch' | 'cinematic' }): Promise<Project>
+    /** videoModel: null = 자동(규칙)으로 되돌림 */
+    setDefaults(patch: { imageEngine?: 'higgsfield' | 'codex'; contiStyle?: 'sketch' | 'cinematic'; videoModel?: string | null }): Promise<Project>
     /** 앞단 포맷·룩 (화면비·해상도·콘티/룩·스타일·확정) */
     setLook(patch: LookPatch): Promise<Project>
   }

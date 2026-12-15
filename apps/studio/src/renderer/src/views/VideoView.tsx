@@ -30,9 +30,17 @@ function flowPreview(u: VideoUnit): string[] {
  * 영상 생성 자체는 아직 보류 — 버튼만 있다.
  */
 export default function VideoView({ sequence, selectedShot, onSelect }: { sequence: Sequence; selectedShot: string | null; onSelect: (shotNo: string) => void }) {
-  const { project } = useProject()
+  const { project, refresh } = useProject()
   const aspect = project?.defaults.aspect ?? '16:9'
-  const units = useMemo(() => videoUnits(sequence, aspect), [sequence, aspect])
+  const defaultModel = project?.defaults.videoModel
+  const units = useMemo(() => videoUnits(sequence, aspect, defaultModel), [sequence, aspect, defaultModel])
+  const setDefault = (m: string) => void window.conti.api.project.setDefaults({ videoModel: m || null }).then(() => refresh())
+  const modelOptions = (Object.keys(VIDEO_MODELS) as VideoModel[]).map((m) => (
+    <option key={m} value={m}>
+      {VIDEO_MODELS[m].label}
+      {VIDEO_MODELS[m].multiShots ? ' · 멀티샷' : ''}
+    </option>
+  ))
   const [open, setOpen] = useState<string | null>(null)
   const [assets, setAssets] = useState<Asset[]>([])
   const [est, setEst] = useState<{ units: Array<{ id: string; credits?: number; error?: string }>; total: number; balance?: number } | null>(null)
@@ -78,15 +86,22 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 pt-0" data-testid="video-view">
-      <section className="flex items-center justify-between rounded-lg border border-line bg-panel p-4">
-        <div>
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-panel p-4">
+        <div className="min-w-0">
           <div className="text-[14px] font-semibold">최종 영상 — {sequence.seq}</div>
           <div className="text-[12px] text-muted">
             영상 {units.length}개 · 합계 {durTotal}초 · 화면비 {aspect}
-            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} — 멀티샷 묶음은 Images 의 [멀티샷]에서. 모델을 비우면 규칙대로 자동.
+            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} · 멀티샷 묶기는 Images 에서
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          <label className="flex items-center gap-1.5 text-[12px] text-muted" title="영상 단위에서 모델을 따로 고르지 않으면 이 모델로 (자동 = Kling 3.0 기본, 키프레임 3장+·레퍼런스·21:9 면 Seedance 2.0)">
+            기본 모델
+            <select data-testid="video-default-model" value={defaultModel ?? ''} onChange={(e) => setDefault(e.target.value)} className="rounded-md border border-line bg-bg px-2 py-1 text-[12px] text-ink outline-none focus:border-accent">
+              <option value="">자동 (규칙)</option>
+              {modelOptions}
+            </select>
+          </label>
           <button data-testid="video-estimate" disabled={estBusy || !units.length} onClick={() => void estimate()} className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-[12.5px] hover:bg-panel-2 disabled:opacity-50" title="모델·길이·화면비로 예상 크레딧을 묻는다 (generate cost — 크레딧 0)">
             <Coins size={14} /> {estBusy ? '확인 중…' : est ? `예상 ${est.total} 크레딧${est.balance != null ? ` · 잔액 ${est.balance}` : ''}` : '예상 크레딧'}
           </button>
@@ -107,13 +122,23 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
           const caps = VIDEO_MODELS[u.model]
           return (
             <div key={u.id} data-video-unit={anchor.no} data-format={u.format} className={`border-b border-line ${sel ? 'bg-accent-soft/60' : ''}`}>
-              <button
+              {/* 행 전체가 펼치기 — 안에 모델 드롭다운이 있어서 <button> 이 아니라 div (button 안의 select 는 클릭이 막힌다) */}
+              <div
+                role="button"
+                tabIndex={0}
                 data-video-shot={anchor.no}
                 onClick={() => {
                   onSelect(anchor.no)
                   setOpen(isOpen ? null : u.id)
                 }}
-                className="flex w-full items-center gap-3 px-3 py-2 text-left text-[12px] hover:bg-panel-2"
+                onKeyDown={(e) => {
+                  if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                    e.preventDefault()
+                    onSelect(anchor.no)
+                    setOpen(isOpen ? null : u.id)
+                  }
+                }}
+                className="flex w-full cursor-pointer items-center gap-3 px-3 py-2 text-left text-[12px] hover:bg-panel-2"
               >
                 {isOpen ? <ChevronDown size={13} className="text-muted" /> : <ChevronRight size={13} className="text-muted" />}
                 <span className="w-24 font-mono">
@@ -135,19 +160,31 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                     <span className="mr-1.5 rounded bg-panel-2 px-1 text-[10.5px]">{FORMAT_LABEL[u.format]}</span>
                     {anchor.actionKo || anchor.dialogue.map((d) => d.text).join(' / ') || '—'}
                   </div>
-                  <div className="text-[11px] text-muted">
-                    {caps.label}
-                    {u.autoReason ? ` (자동: ${u.autoReason})` : ''} · {u.durationSec}초 · 소리 {u.plan.sound ? '켬' : '끔'}
+                  <div className="truncate text-[11px] text-muted" title={u.autoReason ? `${caps.label} — ${u.autoReason}` : caps.label}>
+                    {u.durationSec}초 · 소리 {u.plan.sound ? '켬' : '끔'}
                     {u.plan.refs.length ? ` · 레퍼런스 ${u.plan.refs.length}` : ''}
+                    {u.shots.length > 1 ? ` · ${u.shots.length}컷` : ''}
                   </div>
                 </div>
+                <select
+                  data-testid="video-row-model"
+                  value={u.plan.model ?? ''}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  onChange={(e) => set(u, { model: e.target.value || null })}
+                  title={`이 영상의 모델 — 지금 ${caps.label}${u.autoReason ? ` (${u.autoReason})` : ''}`}
+                  className="w-44 shrink-0 rounded border border-line bg-bg px-1.5 py-0.5 text-[11.5px] outline-none focus:border-accent"
+                >
+                  <option value="">{defaultModel ? `기본 (${VIDEO_MODELS[defaultModel].label})` : `자동 (${caps.label})`}</option>
+                  {modelOptions}
+                </select>
                 {u.warnings.length > 0 && <AlertTriangle size={14} className="shrink-0 text-amber-400" />}
                 <span className="w-24 text-right text-[11px] text-muted">{e ? (e.error ? '견적 실패' : `≈ ${e.credits} 크레딧`) : ''}</span>
                 <span className="w-16 text-right text-[11px] text-muted">{STATUS_LABEL[anchor.stages.video.status] ?? anchor.stages.video.status}</span>
                 <div className="flex h-12 w-20 shrink-0 items-center justify-center rounded border border-dashed border-line text-muted">
                   <Film size={15} />
                 </div>
-              </button>
+              </div>
               {isOpen && (
                 <div data-testid="video-unit-detail" className="grid grid-cols-[96px_1fr] items-start gap-x-3 gap-y-2 px-10 pb-3 text-[12px]">
                   <span className="pt-1 text-muted">모델</span>
@@ -162,6 +199,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                     ))}
                     <span className="text-[11px] text-muted">
                       {caps.label}: 이미지 {caps.maxImages}장까지 · 레퍼런스 {caps.refs ? '가능' : '없음'} · 최대 {caps.maxRes}
+                      {caps.multiShots ? ' · 멀티샷 지원' : ''}
                     </span>
                   </div>
                   <span className="pt-1 text-muted">길이</span>

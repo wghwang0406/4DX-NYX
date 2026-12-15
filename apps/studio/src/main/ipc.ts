@@ -4,7 +4,7 @@ import { readFile, copyFile, mkdir, readdir, stat, writeFile } from 'node:fs/pro
 import { randomUUID } from 'node:crypto'
 import { ProjectStore, MdWatcher, readText, writeAtomic, sha256 } from '@conti/core'
 import { splitScenes, textToLines, seqIdFromSceneNumber, extractPdfLines, type SourceLine } from '@conti/screenplay'
-import { KO_PAIRS, VideoPlan, safeName, videoParams, videoUnits, withKoSync, type KoPairEn } from '@conti/domain'
+import { KO_PAIRS, VideoModel, VideoPlan, safeName, videoParams, videoUnits, withKoSync, type KoPairEn } from '@conti/domain'
 import type { KoToEnItem } from '@conti/genengine'
 import type { AssetPatch, ImportPick, ImportPreview, ImportSourceInfo, StoreChange } from '../shared/ipc'
 import { toolStatuses } from './diag'
@@ -166,10 +166,12 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
   ipcMain.handle('project:openPath', async (_e, root: string) => attach(await ProjectStore.open(root), root))
   ipcMain.handle('project:current', async () => (store ? { root: store.root, project: store.getProject() } : null))
   // 프로젝트 기본값 일부만 (이미지 엔진·콘티 그림체) — 다른 필드는 MCP project_update 로
-  ipcMain.handle('project:setDefaults', async (_e, patch: { imageEngine?: 'higgsfield' | 'codex'; contiStyle?: 'sketch' | 'cinematic' }) => {
+  ipcMain.handle('project:setDefaults', async (_e, patch: { imageEngine?: 'higgsfield' | 'codex'; contiStyle?: 'sketch' | 'cinematic'; videoModel?: string | null }) => {
     const s = requireStore()
     const cur = s.getProject().defaults
     const next = { ...cur }
+    if (patch.videoModel === null) delete next.videoModel
+    else if (patch.videoModel && VideoModel.safeParse(patch.videoModel).success) next.videoModel = patch.videoModel as typeof next.videoModel
     if (patch.imageEngine === 'higgsfield' || patch.imageEngine === 'codex') next.imageEngine = patch.imageEngine
     if (patch.contiStyle === 'sketch' || patch.contiStyle === 'cinematic') next.contiStyle = patch.contiStyle
     return s.updateProject({ defaults: next })
@@ -217,7 +219,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
     const cli = credits.cli()
     const out: Array<{ id: string; credits?: number; error?: string }> = []
     const cache = new Map<string, number>()
-    for (const u of videoUnits(sq, aspect)) {
+    for (const u of videoUnits(sq, aspect, s.getProject().defaults.videoModel)) {
       const params = videoParams(u, aspect)
       const key = `${u.model}|${JSON.stringify(params)}`
       try {

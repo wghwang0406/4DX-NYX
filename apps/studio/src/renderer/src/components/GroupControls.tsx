@@ -33,19 +33,41 @@ export default function GroupControls({ sequence, shotNo }: { sequence: Sequence
   }
   const api = window.conti.api.sequence
   if (!g) {
-    const next = live[i + 1]
+    // 이 컷부터 N컷을 한 번에 — 2~9컷 (씬 끝까지 남은 만큼)
+    const left = live.length - i
+    const counts = [2, 3, 4, 5, 6].filter((n) => n <= left)
+    const more = Array.from({ length: Math.max(0, Math.min(9, left) - 6) }, (_, k) => k + 7)
+    const groupN = (n: number) => run(() => api.group(sequence.seq, live.slice(i, i + n).map((s) => s.id), { video: 'multishot' }))
+    const range = (n: number) => `${shot.no}–${live[i + n - 1]?.no}`
     return (
-      <div data-testid="group-controls" className="flex items-center gap-2 text-[11.5px] text-muted">
+      <div data-testid="group-controls" className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted">
         <Layers size={12} />
-        <button
-          data-testid="group-with-next"
-          disabled={!next}
-          onClick={() => next && run(() => api.group(sequence.seq, [shot.id, next.id]))}
-          className="rounded border border-line px-2 py-0.5 hover:text-ink disabled:opacity-40"
-          title="이 컷과 다음 컷을 멀티샷 하나로 — 영상은 한 덩어리로, 이미지는 컷마다 또는 한 장에"
-        >
-          다음 컷({next?.no ?? '—'})과 멀티샷으로 묶기
-        </button>
+        <span>
+          멀티샷 — <span className="font-mono text-ink">{shot.no}</span> 부터
+        </span>
+        {counts.map((n) => (
+          <button
+            key={n}
+            data-testid={n === 2 ? 'group-with-next' : `group-n-${n}`}
+            onClick={() => groupN(n)}
+            title={`${range(n)} (${n}컷)을 멀티샷 하나로 — 영상은 한 덩어리로, 이미지는 컷마다 또는 한 장에`}
+            className="rounded border border-line px-2 py-0.5 hover:border-accent hover:text-ink"
+          >
+            {n}컷
+          </button>
+        ))}
+        {more.length > 0 && (
+          <select data-testid="group-n-more" value="" onChange={(e) => e.target.value && groupN(Number(e.target.value))} className="rounded border border-line bg-bg px-1 py-0.5 text-[11px] outline-none">
+            <option value="">더…</option>
+            {more.map((n) => (
+              <option key={n} value={n}>
+                {n}컷 ({range(n)})
+              </option>
+            ))}
+          </select>
+        )}
+        <span>묶기</span>
+        {!counts.length && <span>(뒤에 컷이 없습니다)</span>}
         {err && <span className="text-warn">{err}</span>}
       </div>
     )
