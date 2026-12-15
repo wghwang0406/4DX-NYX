@@ -4,13 +4,14 @@ import { ASSET_VIEWS, VIDEO_MODELS, videoUnits, type Asset, type Sequence, type 
 import { fileUrl } from '../data/adapters'
 import { useProject } from '../state/project'
 import { GROUP_COLORS } from '../components/Timeline'
+import GroupControls from '../components/GroupControls'
 
 const FORMAT_LABEL = { single: '컷', multishot: '멀티샷', oneTake: '한 테이크' } as const
 const STATUS_LABEL: Record<string, string> = { none: '아직 없음', queued: '대기', running: '생성 중', review: '확인 필요', done: '완료', stale: '재생성 필요', failed: '실패' }
 const clean = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')
 
-/** 영상 프롬프트에 들어갈 흐름 미리보기 — 형식(GenVideo FORMAT MODE) + 컷별 시간 + 메모. 실제 영문 프롬프트는 생성 때 Cinedance 규격으로 쓴다 */
-function flowPreview(u: VideoUnit): string[] {
+/** 자동 흐름 — 형식(GenVideo FORMAT MODE) + 컷별 시간·내용. 사람이 고쳐 쓰면 plan.noteKo 에 그 글 전체가 남고, 영문 프롬프트는 생성 때 이 글로 Cinedance 규격에 맞춰 쓴다 */
+function autoFlow(u: VideoUnit): string[] {
   const lines = [`형식: ${u.format === 'single' ? '한 컷' : u.format === 'multishot' ? `멀티샷 ${u.shots.length}컷 — 한 영상 안에서 컷이 바뀜` : `한 테이크 — ${u.shots.length}컷을 끊김 없이 카메라가 이어 감`}`]
   const total = u.shots.reduce((n, s) => n + (s.durationSec ?? 2.5), 0) || 1
   let t = 0
@@ -20,7 +21,6 @@ function flowPreview(u: VideoUnit): string[] {
     lines.push(`${t.toFixed(1)}–${(t + d).toFixed(1)}초  ${s.no}  ${what || '—'}`)
     t += d
   }
-  if (u.plan.noteKo) lines.push(`연출 메모: ${u.plan.noteKo}`)
   return lines
 }
 
@@ -29,6 +29,55 @@ function flowPreview(u: VideoUnit): string[] {
  * 모델은 비우면 자동(Kling 3.0 기본, 키프레임 3장+·레퍼런스·21:9 면 Seedance). 예상 크레딧은 generate cost(무료)로.
  * 영상 생성 자체는 아직 보류 — 버튼만 있다.
  */
+/**
+ * 흐름과 연출 메모를 한 글로 — 비어 있으면 자동 흐름(형식·컷별 시간·내용)으로 채워 두고, 고쳐 쓰면 그 글이 영상 프롬프트의 바탕이 된다.
+ * [자동 흐름으로] = 고친 글을 버리고 지금 묶음·컷 길이로 다시 채움.
+ */
+function FlowEditor({ unit, onSave }: { unit: VideoUnit; onSave: (noteKo: string) => void }) {
+  const auto = autoFlow(unit).join('\n')
+  const saved = unit.plan.noteKo.trim()
+  const [text, setText] = useState(saved || auto)
+  const custom = !!saved
+  // 고쳐 쓴 뒤 묶음이 바뀌면 빠진 컷을 알려 준다
+  const missing = custom ? unit.shots.map((s) => s.no).filter((no) => !text.includes(no)) : []
+  return (
+    <div className="flex flex-col gap-1">
+      <textarea
+        data-testid="video-flow"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => {
+          const v = text.trim()
+          const next = v === auto.trim() ? '' : v
+          if (next !== saved) onSave(next)
+        }}
+        rows={Math.min(12, Math.max(3, text.split('\n').length + 1))}
+        className="rounded border border-line bg-bg px-2 py-1.5 text-[11.5px] leading-relaxed outline-none focus:border-accent"
+      />
+      {missing.length > 0 && (
+        <div data-testid="video-flow-missing" className="text-[10.5px] text-amber-300">
+          묶음이 바뀌어 흐름에 {missing.join(', ')} 이(가) 없습니다 — 글에 넣거나 [자동 흐름으로] 다시 채우세요
+        </div>
+      )}
+      <div className="flex items-center gap-2 text-[10.5px] text-muted">
+        <span>{custom ? '고쳐 쓴 흐름 — 영상 프롬프트를 이 글대로 씁니다' : '자동 흐름 — 고쳐 쓰면(카메라·연기·소리 등) 그대로 반영됩니다'}</span>
+        {custom && (
+          <button
+            data-testid="video-flow-reset"
+            onClick={() => {
+              setText(auto)
+              onSave('')
+            }}
+            className="rounded border border-line px-1.5 py-0.5 hover:text-ink"
+          >
+            자동 흐름으로
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export default function VideoView({ sequence, selectedShot, onSelect }: { sequence: Sequence; selectedShot: string | null; onSelect: (shotNo: string) => void }) {
   const { project } = useProject()
   const aspect = project?.defaults.aspect ?? '16:9'
@@ -84,7 +133,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
           <div className="text-[14px] font-semibold">최종 영상 — {sequence.seq}</div>
           <div className="text-[12px] text-muted">
             영상 {units.length}개 · 합계 {durTotal}초 · 화면비 {aspect}
-            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} · 영상 모델·멀티샷은 Storyboard 에서
+            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} · 기본 영상 모델은 Storyboard / Image 에서 · 묶기·흐름은 여기서도 고칩니다
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -162,7 +211,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
               </div>
               {isOpen && (
                 <div data-testid="video-unit-detail" className="grid grid-cols-[96px_1fr] items-start gap-x-3 gap-y-2 px-10 pb-3 text-[12px]">
-                  <span className="pt-1 text-muted" title="영상 모델은 Storyboard 에서 정합니다 — 여기서는 이 영상만 다르게">이 영상만</span>
+                  <span className="pt-1 text-muted" title="기본 영상 모델은 Storyboard / Image 에서 정합니다 — 여기서는 이 영상만 다르게">이 영상만</span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button data-video-model="auto" onClick={() => set(u, { model: null })} className={`rounded-md border px-2 py-0.5 ${!u.plan.model ? 'border-accent bg-accent/15' : 'border-line text-muted hover:text-ink'}`}>
                       {defaultModel ? `기본 (${VIDEO_MODELS[defaultModel].label})` : '기본 (자동)'}
@@ -223,25 +272,12 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                         ))}
                     </div>
                   </div>
-                  <span className="pt-1 text-muted">연출 메모</span>
-                  <textarea
-                    data-testid="video-note"
-                    defaultValue={u.plan.noteKo}
-                    onBlur={(ev) => ev.target.value !== u.plan.noteKo && set(u, { noteKo: ev.target.value })}
-                    placeholder="예: 카메라가 트럭을 따라 오른쪽으로 패닝, 끝에 먼지가 화면을 덮는다"
-                    rows={2}
-                    className="rounded border border-line bg-bg px-2 py-1 outline-none focus:border-accent"
-                  />
-                  {u.shots.length > 1 && (
-                    <>
-                      <span className="pt-1 text-muted">멀티샷</span>
-                      <span className="pt-1 text-[11.5px] text-muted">어느 모델이든 프롬프트에 컷 순서·시간을 나눠 써서 한 영상 안에서 컷이 바뀌게 만듭니다 (Kling = Custom Multi-Shot, Seedance 계열 = 타임코드).</span>
-                    </>
-                  )}
-                  <span className="pt-1 text-muted">흐름</span>
-                  <pre data-testid="video-flow" className="whitespace-pre-wrap rounded bg-bg/60 px-2 py-1.5 font-sans text-[11.5px] text-ink/80">
-                    {flowPreview(u).join('\n')}
-                  </pre>
+                  <span className="pt-1 text-muted" title="멀티샷·한 테이크로 묶거나 풀면 아래 흐름도 바뀝니다">묶기</span>
+                  <div className="pt-0.5">
+                    <GroupControls sequence={sequence} shotNo={u.shots[0].no} />
+                  </div>
+                  <span className="pt-1 text-muted">흐름 · 연출</span>
+                  <FlowEditor key={`${u.id}:${u.shots.length}:${u.format}`} unit={u} onSave={(noteKo) => set(u, { noteKo })} />
                   {u.warnings.length > 0 && (
                     <>
                       <span className="pt-1 text-amber-400">확인</span>

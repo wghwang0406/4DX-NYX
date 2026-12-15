@@ -17,7 +17,7 @@ export interface LayoutPanel {
   duration: string // "2.5s"
   durationSec: number
   tc: string // "00:12.4 – 00:15.0"
-  chips: string[] // 사이즈·앵글·카메라·화각·길이 — 템플릿이 그냥 나열하면 된다
+  chips: string[] // 사이즈·앵글·카메라·길이 (화각은 넣지 않는다) — 템플릿이 그냥 나열하면 된다
   characters: string
   location: string
   props: string
@@ -104,7 +104,7 @@ export function buildLayoutData(project: Project, seq: Sequence, assets: Asset[]
       const v = currentVersion(shot, panel, i)
       const url = v ? o.imageUrl(v.file) : null
       const multi = subPanels.length > 1
-      const chips = [shot.sizeCode, shot.angle, shot.cameraMove && !/^static$/i.test(shot.cameraMove) ? shot.cameraMove : '', shot.fovDeg ? `${shot.fovDeg}°` : '', i === 0 ? fmtSec(dur) : ''].filter(Boolean) as string[]
+      const chips = [shot.sizeCode, shot.angle, shot.cameraMove && !/^static$/i.test(shot.cameraMove) ? shot.cameraMove : '', i === 0 ? fmtSec(dur) : ''].filter(Boolean) as string[]
       panels.push({
         key: multi ? `${shot.no}-${i + 1}` : shot.no,
         shotNo: shot.no,

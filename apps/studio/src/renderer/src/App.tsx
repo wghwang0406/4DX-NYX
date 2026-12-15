@@ -262,7 +262,7 @@ function Shell() {
               {(
                 [
                   ['detail', '컷 크게'],
-                  ['sheet', '시트'],
+                  ...(selKind === 'image' ? [] : ([['sheet', '시트']] as const)),
                   ...(scene?.video ? ([['video', '원본 영상']] as const) : []),
                 ] as Array<readonly ['detail' | 'sheet' | 'video', string]>
               ).map(([k, label]) => (
@@ -270,7 +270,7 @@ function Shell() {
                   {label}
                 </button>
               ))}
-              {contiTab === 'sheet' && sequence && (
+              {contiTab === 'sheet' && selKind !== 'image' && sequence && (
                 <button data-testid="sheet-open" onClick={() => setSheetOpen(true)} title="시트 전체를 크게 보고 저장" className="ml-auto flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-[11px] text-muted hover:text-ink">
                   <Maximize2 size={11} /> 크게 보기·저장
                 </button>
@@ -278,7 +278,7 @@ function Shell() {
             </div>
             {videoTab ? (
               <Player scene={scene!} playhead={playhead} onSeek={setPlayhead} playing={playing} onPlayPause={playPause} onEnded={() => setPlaying(false)} sequence={sequence} />
-            ) : contiTab === 'sheet' || !sequence ? (
+            ) : (contiTab === 'sheet' && selKind !== 'image') || !sequence ? (
               sequence ? (
                 <LayoutPreview seq={sequence.seq} mode="single" selectedShot={selectedShot} onSelect={selectShot} onOpenShot={setEditShot} title={project ? `시트 미리보기 · ${lookSummary(project)}` : undefined} className="flex-1" />
               ) : (

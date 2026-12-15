@@ -9,7 +9,7 @@ const SLOT_LABEL: Record<string, string> = { expressionEn: '표정', composition
 type Preview = Awaited<ReturnType<typeof window.conti.api.sequence.promptPreview>>
 
 /**
- * 샷 표에서 고른 컷 펼침 — 한글로 고친다 (묘사·샷사이즈·앵글·카메라·화각·길이·인물·장소·소품·대사).
+ * 샷 표에서 고른 컷 펼침 — 한글로 고친다 (묘사·샷사이즈·앵글·카메라·길이·인물·장소·소품·대사).
  * [EN] 으로 바꾸면 실제로 프롬프트에 들어가는 영문 값, [프롬프트 보기] 는 지금 설정으로 넘어갈 프롬프트 전체.
  * 묘사를 고치면 AI 가 Action 영문을 다시 쓰고, 사이즈·앵글·인물·소품을 고치면 그 영문 덮어쓰기를 지워 표 값이 들어가게 한다.
  */
@@ -216,7 +216,7 @@ export default function ShotEditor({ shot, sequence }: { shot: Shot; sequence: S
           </div>
         ) : (
           <div className="font-mono text-[11.5px]">
-            {[slots.shotSizeEn || (shot.sizeCode ? SIZE_EN[shot.sizeCode] : ''), slots.angleEn || shot.angle, shot.cameraMove, shot.fovDeg ? `${shot.fovDeg} degree diagonal angle of view` : ''].filter(Boolean).join(', ') || '—'}
+            {[slots.shotSizeEn || (shot.sizeCode ? SIZE_EN[shot.sizeCode] : ''), slots.angleEn || shot.angle, shot.cameraMove].filter(Boolean).join(', ') || '—'}
           </div>
         )}
 

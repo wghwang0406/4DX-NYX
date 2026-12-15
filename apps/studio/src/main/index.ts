@@ -303,6 +303,12 @@ function createWindow(): BrowserWindow {
           await until(`document.querySelector('[data-testid=shot-preview]')?.dataset.stage === 'image'`, 4000)
           r.preview = await js(`document.querySelector('[data-testid=shot-preview]')?.dataset.stage ?? 'detail'`)
           r.videoBar = await js(`!!document.querySelector('[data-testid=video-model-bar]')`)
+          r.sheetTabOnImage = await js(`!!document.querySelector('[data-conti-tab=sheet]')`)
+          await js(`document.querySelector('[data-shot-row="0010"]').click()`)
+          await wait(500)
+          r.sheetTabOnBoard = await js(`!!document.querySelector('[data-conti-tab=sheet]')`)
+          await js(`document.querySelector('[data-shot-row="0040"]').click()`)
+          await wait(500)
           await snap('merge-image-row')
           r.makeLabel = await js(`document.querySelector('[data-testid=make-by-kind]')?.textContent`)
           await js(`document.querySelector('[data-testid=make-by-kind]').click()`)
@@ -549,8 +555,7 @@ function createWindow(): BrowserWindow {
           await click('[data-testid=group-n-3]') // 0020 부터 3컷을 한 번에
           await until(`!!document.querySelector('[data-testid=group-add-next]')`, 3000)
           await wait(300)
-          await click('[data-group-image="grid"]')
-          await wait(400)
+          r.noImageGrid = !(await js(`!!document.querySelector('[data-group-image]')`))
           await click('[data-group-video="multishot"]')
           await wait(600)
           r.controls = await js(`document.querySelector('[data-testid=group-controls]')?.textContent.slice(0, 120)`)
@@ -596,7 +601,18 @@ function createWindow(): BrowserWindow {
           r.units = await js(`[...document.querySelectorAll('[data-video-unit]')].slice(0, 4).map(e => e.dataset.videoUnit + ':' + e.dataset.format + ':' + e.querySelector('.text-muted')?.textContent.slice(0, 60))`)
           await click('[data-video-shot="0020"]')
           await until(`!!document.querySelector('[data-testid=video-unit-detail]')`, 3000)
-          r.flow = await js(`document.querySelector('[data-testid=video-flow]')?.textContent`)
+          r.flow = await js(`document.querySelector('[data-testid=video-flow]')?.value`)
+          // 흐름·연출 한 글로 고쳐 쓰기 → noteKo 에 저장
+          await js(`(() => { const el = document.querySelector('[data-testid=video-flow]'); el.focus(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, el.value + '\\n카메라가 트럭을 따라 오른쪽으로 패닝, 끝에 먼지가 화면을 덮는다'); el.dispatchEvent(new Event('input', { bubbles: true })); el.blur(); return true })()`)
+          await wait(700)
+          r.noteSaved = ((await s41()).shots.find((x: { no: string }) => x.no === '0020')?.videoPlan?.noteKo ?? '').slice(-40)
+          r.flowReset = await js(`!!document.querySelector('[data-testid=video-flow-reset]')`)
+          // Video 에서 묶음 고치기 — + 다음 컷 → 4컷
+          r.videoGroupControls = await js(`!!document.querySelector('[data-testid=video-unit-detail] [data-testid=group-controls]')`)
+          await click('[data-testid=video-unit-detail] [data-testid=group-add-next]')
+          await wait(800)
+          r.groupAfterVideo = ((await s41()).groups ?? []).map((g: { shotIds: string[] }) => g.shotIds.length)
+          r.flowMissing = await js(`document.querySelector('[data-testid=video-flow-missing]')?.textContent ?? null`)
           await click('[data-video-model="kling3_0"]')
           await wait(700)
           r.klingWarn = await js(`document.querySelector('[data-testid=video-unit-detail]')?.textContent.includes('첫·끝 2장만')`)
@@ -659,7 +675,7 @@ function createWindow(): BrowserWindow {
           r.saved = { look: p.look, aspect: p.defaults.aspect, contiStyle: p.defaults.contiStyle }
           r.summary = await js(`document.querySelector('[data-testid=look-settings]')?.textContent.slice(0, 80)`)
           // Look 화면
-          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard')?.click()`)
+          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard / Image')?.click()`)
           await until(`!!document.querySelector('[data-testid=look-bar]')`, 4000)
           await js(`[...document.querySelectorAll('[data-seq-tab],header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
           await wait(1500)
@@ -685,7 +701,7 @@ function createWindow(): BrowserWindow {
           await wait(600)
           r.afterChip = (await proj()).look.style
           // Images — 룩 그대로 최종으로
-          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard')?.click()`)
+          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard / Image')?.click()`)
           await until(`!!document.querySelector('[data-testid=promote-look]')`, 4000)
           r.promoteLabel = await js(`document.querySelector('[data-testid=promote-look]').textContent`)
           await click('[data-testid=promote-look]')

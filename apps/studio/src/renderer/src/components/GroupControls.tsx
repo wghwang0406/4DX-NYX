@@ -3,21 +3,18 @@ import { Layers } from 'lucide-react'
 import type { Sequence } from '@conti/domain'
 import { GROUP_COLORS } from './Timeline'
 
-const IMAGE = [
-  { v: 'each', label: '컷마다 한 장' },
-  { v: 'grid', label: '한 장에 여러 컷' },
-] as const
 const VIDEO = [
   { v: 'cuts', label: '컷으로' },
   { v: 'multishot', label: '멀티샷' },
   { v: 'oneTake', label: '한 테이크' },
 ] as const
+const btn = 'rounded-md border border-line bg-panel px-2 py-0.5 text-[11.5px] text-ink/85 hover:border-accent hover:text-ink disabled:opacity-40'
 const chip = (on: boolean) => `rounded px-2.5 py-1 text-[12px] font-medium ${on ? 'bg-accent text-white shadow-sm' : 'text-muted hover:bg-panel-2 hover:text-ink'}`
 const clean = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')
 
 /**
- * 멀티샷 — 고른 컷을 다음 컷과 묶고, 묶음마다 이미지(컷마다 한 장 / 한 장에 여러 컷)·영상(컷으로 / 멀티샷 / 한 테이크)을 정한다.
- * 한 장에 여러 컷이면 이미지 생성 때 격자 한 장으로 그려 컷별로 자른다 (장수·크레딧이 준다). 콘티·룩은 컷마다.
+ * 멀티샷 (영상만) — 고른 컷부터 N컷을 묶고, 묶음마다 영상을 컷으로 / 멀티샷 / 한 테이크로 정한다. 이미지는 언제나 컷마다 한 장.
+ * Storyboard / Image 와 Video 양쪽에서 같은 컨트롤 — 어디서 바꿔도 같은 묶음.
  */
 export default function GroupControls({ sequence, shotNo }: { sequence: Sequence; shotNo: string | null }) {
   const [err, setErr] = useState<string | null>(null)
@@ -43,15 +40,15 @@ export default function GroupControls({ sequence, shotNo }: { sequence: Sequence
       <div data-testid="group-controls" className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted">
         <Layers size={12} />
         <span>
-          멀티샷 — <span className="font-mono text-ink">{shot.no}</span> 부터
+          멀티샷 영상 — <span className="font-mono text-ink">{shot.no}</span> 부터
         </span>
         {counts.map((n) => (
           <button
             key={n}
             data-testid={n === 2 ? 'group-with-next' : `group-n-${n}`}
             onClick={() => groupN(n)}
-            title={`${range(n)} (${n}컷)을 멀티샷 하나로 — 영상은 한 덩어리로, 이미지는 컷마다 또는 한 장에`}
-            className="rounded border border-line px-2 py-0.5 hover:border-accent hover:text-ink"
+            title={`${range(n)} (${n}컷)을 영상 하나로 묶기 — 이미지는 컷마다 그대로`}
+            className={btn}
           >
             {n}컷
           </button>
@@ -82,41 +79,31 @@ export default function GroupControls({ sequence, shotNo }: { sequence: Sequence
         멀티샷 {nos[0]}–{nos[nos.length - 1]} <span className="text-muted">({nos.length}컷)</span>
       </span>
       <span className="flex items-center gap-1.5">
-        <span className="font-medium text-ink/80">이미지</span>
-        <span className="flex rounded-md border border-line bg-panel p-0.5">
-        {IMAGE.map((o) => (
-          <button key={o.v} data-group-image={o.v} onClick={() => run(() => api.updateGroup(sequence.seq, g.id, { image: o.v }))} className={chip(g.image === o.v)}>
-            {o.label}
-          </button>
-        ))}
-        </span>
-      </span>
-      <span className="flex items-center gap-1.5">
         <span className="font-medium text-ink/80">영상</span>
         <span className="flex rounded-md border border-line bg-panel p-0.5">
         {VIDEO.map((o) => (
-          <button key={o.v} data-group-video={o.v} onClick={() => run(() => api.updateGroup(sequence.seq, g.id, { video: o.v }))} className={chip(g.video === o.v)}>
+          <button key={o.v} data-group-video={o.v} onClick={() => run(() => api.updateGroup(sequence.seq, g.id, { video: o.v, image: 'each' }))} className={chip(g.video === o.v)}>
             {o.label}
           </button>
         ))}
         </span>
       </span>
-      <span className="flex items-center gap-1 text-muted">
-        <button data-testid="group-add-next" disabled={!after || g.shotIds.length >= 9} onClick={() => after && run(() => api.group(sequence.seq, [...g.shotIds, after.id], { image: g.image, video: g.video }))} className="rounded px-1 hover:text-ink disabled:opacity-40">
+      <span className="flex items-center gap-1">
+        <button data-testid="group-add-next" disabled={!after || g.shotIds.length >= 9} onClick={() => after && run(() => api.group(sequence.seq, [...g.shotIds, after.id], { image: 'each', video: g.video }))} className={btn} title={after ? `${after.no} 까지 넣기` : '뒤에 컷이 없습니다'}>
           + 다음 컷
         </button>
         <button
           data-testid="group-drop-last"
-          onClick={() => run(() => (g.shotIds.length > 2 ? api.group(sequence.seq, g.shotIds.slice(0, -1), { image: g.image, video: g.video }) : api.ungroup(sequence.seq, g.id)))}
-          className="rounded px-1 hover:text-ink"
+          onClick={() => run(() => (g.shotIds.length > 2 ? api.group(sequence.seq, g.shotIds.slice(0, -1), { image: 'each', video: g.video }) : api.ungroup(sequence.seq, g.id)))}
+          className={btn}
+          title="마지막 컷을 묶음에서 빼기 (2컷이면 풀림)"
         >
           − 끝 컷
         </button>
-        <button data-testid="group-ungroup" onClick={() => run(() => api.ungroup(sequence.seq, g.id))} className="rounded px-1 hover:text-ink">
+        <button data-testid="group-ungroup" onClick={() => run(() => api.ungroup(sequence.seq, g.id))} className={btn} title="묶음을 풀어 컷마다 영상으로">
           풀기
         </button>
       </span>
-      {g.image === 'grid' && <span className="text-[11px] text-muted">최종 이미지를 만들 때 {nos.length}컷을 한 장({nos.length <= 4 ? '2×2' : '3×3'})으로 그려 컷별로 자릅니다 (콘티·룩은 컷마다)</span>}
       {err && <span className="text-warn">{err}</span>}
     </div>
   )

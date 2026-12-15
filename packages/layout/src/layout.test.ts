@@ -75,7 +75,7 @@ describe('builder', () => {
     expect(data.pages[1].panels.filter((p) => 'empty' in p && p.empty)).toHaveLength(4)
     const p0 = data.panels[0]
     expect(p0.image).toBe('conti-file://project/EP01/Conti/S41/S41_0010_v1.png') // currentVersionId 가 v1 → v2 가 있어도 v1
-    expect(p0).toMatchObject({ version: 'v1', imageSource: '생성', characters: '해수', chips: ['WS', 'PAN', '47°', expect.stringMatching(/s$/)] })
+    expect(p0).toMatchObject({ version: 'v1', imageSource: '생성', characters: '해수', chips: ['WS', 'PAN', expect.stringMatching(/s$/)] })
     expect(p0.annotationsSvg).toContain('<svg class="annotations"')
     expect(data.panels[1]).toMatchObject({ hasDialogue: true, image: null, dialogue: [{ speaker: '해수', text: '대사 1', paren: '' }] })
     expect(data.panels[2].durationSec).toBe(4) // durationSec 우선
