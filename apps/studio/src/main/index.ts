@@ -86,6 +86,7 @@ function createWindow(): BrowserWindow {
     if (process.env.CONTI_E2E_LOOK) Object.assign(query, { nav: 'Sources' })
     if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Images' })
     if (process.env.CONTI_E2E_R6) Object.assign(query, { nav: 'Assets' })
+    if (process.env.CONTI_E2E_SHOTEDIT) Object.assign(query, { nav: 'Conti' })
     if (process.env.CONTI_E2E_ASSET_EDIT) Object.assign(query, { nav: 'Assets' }) // 에셋 화면 (카드는 접힌 채로 시작)
     if (process.env.CONTI_VIDEO_UI) query.video = '1'
     if (process.env.CONTI_SETTINGS) query.settings = process.env.CONTI_SETTINGS
@@ -260,6 +261,68 @@ function createWindow(): BrowserWindow {
           await until(`(document.querySelector('[data-testid=name-text]')?.textContent ?? '') === '해수(형사)'`, 4000)
           r.name = await text('[data-testid=name-text]')
           await snap('asset_saved')
+        } catch (e) {
+          r.error = String((e as Error).stack ?? e)
+        }
+        await writeFile(out, JSON.stringify(r, null, 2))
+        app.quit()
+      }, 2500)
+    })
+  } else if (process.env.CONTI_E2E_SHOTEDIT) {
+    // 샷 표 펼친 칸 고치기: 묘사(한글 → AI 영문) / 앵글 / 인물 추가 / EN 보기 / 프롬프트 보기 (가짜 AI)
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-shotedit.json'
+        const shots = process.env.CONTI_E2E_SHOTDIR
+        const js = (c: string) => win.webContents.executeJavaScript(c)
+        const wait = (ms: number) => new Promise((res) => setTimeout(res, ms))
+        const until = async (cond: string, ms: number) => {
+          for (let t = 0; t < ms; t += 200) {
+            if (await js(cond)) return true
+            await wait(200)
+          }
+          return false
+        }
+        const snap = async (name: string) => shots && writeFile(join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG())
+        const click = (sel: string) => js(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b) return false; b.click(); return true })()`)
+        const pick = (sel: string, v: string) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+        const { readFile } = await import('node:fs/promises')
+        const shot = async (no: string) => (JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/episodes/EP01/sequences/S41.json'), 'utf8')).shots as Array<Record<string, unknown> & { no: string }>).find((x) => x.no === no)!
+        const r: Record<string, unknown> = {}
+        try {
+          await js(`[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
+          await until(`!!document.querySelector('[data-shot-row="0030"]')`, 6000)
+          await click('[data-shot-row="0030"]')
+          await until(`!!document.querySelector('[data-testid=shot-editor]')`, 3000)
+          r.before = { action: (await shot('0030')).actionKo, angle: (await shot('0030')).angle, chars: (await shot('0030')).characters }
+          await snap('edit-open')
+          // 묘사: 눌러서 고치기 → 저장 (AI 영문)
+          await click('[data-testid=edit-action-text]')
+          await until(`!!document.querySelector('[data-testid=edit-action]')`, 2000)
+          await js(`(() => { const el = document.querySelector('[data-testid=edit-action]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, '경찰차 두 대가 트럭 뒤 5미터까지 붙어 창밖으로 총을 겨눈다.'); el.dispatchEvent(new Event('input', { bubbles: true })); el.blur(); return true })()`)
+          await until(`(document.querySelector('[data-testid=edit-msg]')?.textContent ?? '').includes('영문')`, 8000)
+          r.actionMsg = await js(`document.querySelector('[data-testid=edit-msg]')?.textContent`)
+          // 앵글 → 하이 앵글, 인물 추가
+          await pick('[data-testid=edit-angle]', 'high angle')
+          await wait(800)
+          const charOpt = await js(`document.querySelector('[data-testid=edit-characters-add] option:nth-child(2)')?.value ?? null`)
+          if (charOpt) await pick('[data-testid=edit-characters-add]', charOpt)
+          await wait(800)
+          const after = await shot('0030')
+          r.after = { action: after.actionKo, angle: after.angle, chars: after.characters, slots: after.promptSlots, conti: (after.stages as { conti: { status: string } }).conti.status }
+          // EN 보기
+          await click('[data-testid=edit-lang-en]')
+          await wait(300)
+          r.en = await js(`document.querySelector('[data-testid=shot-editor]')?.textContent.slice(0, 260)`)
+          await snap('edit-en')
+          // 프롬프트 보기
+          await click('[data-testid=edit-prompt-toggle]')
+          await until(`!!document.querySelector('[data-testid=edit-prompt] pre')`, 8000)
+          r.prompt = await js(`[...document.querySelectorAll('[data-testid=edit-prompt] pre')].map(p => p.textContent.split('\\n').slice(0, 6).join(' | '))`)
+          await snap('edit-prompt')
+          await click('[data-testid=edit-lang-ko]')
+          await wait(300)
+          await snap('edit-ko')
         } catch (e) {
           r.error = String((e as Error).stack ?? e)
         }

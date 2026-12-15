@@ -130,6 +130,7 @@ export class AgentHost {
           const inp = promptInput<Array<{ id: string; field: string; en: string }>>(req.prompt) ?? []
           return { data: { items: inp.map((x) => ({ id: x.id, field: x.field, ko: `[번역] ${x.en}` })) } }
         }
+        if ('actionEn' in props) return { data: { actionEn: `[fake] ${(/<<<ACTION\n([\s\S]*?)\nACTION>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
         if ('instructionEn' in props) return { data: { instructionEn: `[fake] ${(/<<<EDIT\n([\s\S]*?)\nEDIT>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
         if ('styleEn' in props) return { data: { styleEn: `[fake] ${(/<<<STYLE\n([\s\S]*?)\nSTYLE>>>/.exec(req.prompt) ?? [])[1] ?? ''} style.` } }
         if ('checks' in props) return { data: { checks: [...req.prompt.matchAll(/- (\d{4}): generated image/g)].map((m) => ({ no: m[1], tag: '@?', ok: true })) } }
@@ -143,6 +144,48 @@ export class AgentHost {
       const r = await runStructured({ kind, cwd: this.store.root, prompt: req.prompt, images: req.images, schema: req.schema, timeoutMs: 240_000 })
       return { data: r.data }
     }) as unknown as RunAi
+  }
+
+  /** 샷 묘사(한국어) → 콘티·이미지 프롬프트의 Action 영문 한 문장 (텍스트만) */
+  async actionToEn(ko: string): Promise<string> {
+    const run = await this.aiRunner()
+    const prompt = [
+      'Rewrite this Korean storyboard shot description as ONE English sentence for an image prompt "Action:" line.',
+      'Describe the visible STATE at this moment (who, where in frame, body and hands, what is happening), not a sequence of transitions. Present tense, concrete, no camera or lens words, no character appearance, no real names or brands. Keep sounds out unless visible.',
+      '<<<ACTION',
+      ko.trim(),
+      'ACTION>>>',
+    ].join('\n')
+    const r = await run<{ actionEn: string }>({ prompt, images: [], schema: { type: 'object', properties: { actionEn: { type: 'string' } }, required: ['actionEn'] } })
+    const en = (r.data.actionEn ?? '').trim()
+    if (!en) throw new Error('묘사를 영문으로 옮기지 못했습니다')
+    return en
+  }
+
+  /** 이 샷이 지금 설정으로 실제로 넘길 프롬프트 — 콘티·룩(Storyboard) / 최종 이미지(Images). 무료, 생성하지 않는다 */
+  async promptPreview(seq: string, shotNo: string): Promise<{ conti?: { prompt: string; refs: string[]; style: string }; image?: { prompt: string; refs: string[]; direct: boolean; grid: boolean }; notes: string[] }> {
+    const { models } = this.requireEngine()
+    const project = this.store.getProject()
+    const style = project.look.mode === 'look' ? 'cinematic' : project.defaults.contiStyle
+    const out: Awaited<ReturnType<AgentHost['promptPreview']>> = { notes: [] }
+    const pick = (plans: Awaited<ReturnType<typeof planRequest>>['plans']) =>
+      plans.find((p) => p.target.type === 'shot' && (p.target.shotNo === shotNo || p.target.grid?.shotNos.includes(shotNo)))
+    try {
+      const c = await planRequest({ store: this.store, models }, 'conti_generate', { seq, shots: [shotNo], style }, 'approved')
+      const p = pick(c.plans)
+      if (p) out.conti = { prompt: p.prompt, refs: p.refs.map((r) => r.label), style: style === 'cinematic' ? '룩' : '콘티' }
+    } catch (e) {
+      out.notes.push(`콘티: ${(e as Error).message}`)
+    }
+    try {
+      const i = await planRequest({ store: this.store, models }, 'image_generate', { seq, shots: [shotNo] }, 'approved')
+      const p = pick(i.plans)
+      if (p) out.image = { prompt: p.prompt, refs: p.refs.map((r) => r.label), direct: !p.parentVersionId && p.target.type === 'shot' && !p.target.grid, grid: p.target.type === 'shot' && !!p.target.grid }
+      out.notes.push(...i.notes)
+    } catch (e) {
+      out.notes.push(`최종 이미지: ${(e as Error).message}`)
+    }
+    return out
   }
 
   /** 이미지 수정 — 한국어로 쓴 "바꿀 것"을 이미지 편집 모델용 영문 지시 한 줄로 (텍스트만) */

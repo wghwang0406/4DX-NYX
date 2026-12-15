@@ -17,7 +17,7 @@ import { Notifier, CreditsService } from './notify'
 import { RealHiggsfieldCli } from '@conti/genengine'
 import { buildMenu } from './menu'
 import type { ExportKind } from '../shared/layout-ipc'
-import type { LookPatch } from '../shared/ipc'
+import type { LookPatch, ShotEditPatch } from '../shared/ipc'
 import type { AuthTool, LoginOptions } from '../shared/auth-ipc'
 
 let store: ProjectStore | null = null
@@ -199,6 +199,59 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
   ipcMain.handle('sequence:list', () => requireStore().listSequences())
   ipcMain.handle('sequence:get', (_e, seq: string) => requireStore().getSequence(seq) ?? null)
   ipcMain.handle('sequence:updateShot', (_e, seq: string, shotId: string, patch) => requireStore().updateShot(seq, shotId, patch))
+  // 샷 표 펼친 칸에서 고치기 — 한글(묘사·샷·인물·장소·소품) 기준. 영문 슬롯은 맞춰 준다:
+  // 사이즈·앵글·인물·소품을 바꾸면 그 영문 덮어쓰기 슬롯을 지우고(표 값이 그대로 들어가게), 묘사를 바꾸면 AI 가 Action 영문을 다시 쓴다.
+  // 그림에 영향 주는 칸이 바뀌었고 이미 콘티·이미지가 있으면 재생성 필요(stale).
+  ipcMain.handle('sequence:editShot', async (_e, seq: string, shotId: string, patch: ShotEditPatch) => {
+    const s = requireStore()
+    const shot = s.getSequence(seq)?.shots.find((x) => x.id === shotId)
+    if (!shot) throw new Error('샷이 없습니다')
+    const next: Record<string, unknown> = {}
+    const slots: Record<string, string> = { ...(shot.promptSlots ?? {}) }
+    const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+    let visual = false
+    for (const k of ['sizeCode', 'angle', 'cameraMove', 'fovDeg', 'durationSec', 'characters', 'location', 'props', 'actionKo', 'dialogue'] as const) {
+      if (!(k in patch)) continue
+      const v = (patch as Record<string, unknown>)[k]
+      const val = v === null || v === '' ? undefined : v
+      if (same(val, shot[k])) continue
+      next[k] = val
+      if (k !== 'durationSec') visual = true
+      if (k === 'sizeCode') delete slots.shotSizeEn
+      if (k === 'angle') delete slots.angleEn
+      if (k === 'characters' || k === 'props') delete slots.subjectsTags
+    }
+    let actionEn: string | undefined
+    let warn: string | undefined
+    if ('actionKo' in next) {
+      const ko = String(next.actionKo ?? '').trim()
+      if (!ko) delete slots.actionStateEn
+      else
+        try {
+          actionEn = await requireHost().actionToEn(ko)
+          slots.actionStateEn = actionEn
+        } catch (e) {
+          delete slots.actionStateEn // 영문을 못 만들면 한글 묘사가 그대로 들어간다
+          warn = `묘사 영문을 만들지 못해 한글이 그대로 들어갑니다: ${(e as Error).message}`
+        }
+    }
+    for (const [k, v] of Object.entries(patch.slots ?? {})) {
+      if (!v || !String(v).trim()) delete slots[k]
+      else slots[k] = String(v).trim()
+      visual = true
+    }
+    const stages = { ...shot.stages }
+    let stale = false
+    if (visual)
+      for (const st of ['conti', 'image'] as const)
+        if (stages[st].currentVersionId && stages[st].status !== 'stale') {
+          stages[st] = { ...stages[st], status: 'stale' }
+          stale = true
+        }
+    await s.updateShot(seq, shotId, { ...next, promptSlots: slots, stages } as never)
+    return { stale, actionEn, warn }
+  })
+  ipcMain.handle('sequence:promptPreview', (_e, seq: string, shotNo: string) => requireHost().promptPreview(seq, shotNo))
   ipcMain.handle('sequence:setVideoPlan', async (_e, seq: string, shotId: string, patch: Record<string, unknown>) => {
     const s = requireStore()
     const shot = s.getSequence(seq)?.shots.find((x) => x.id === shotId)

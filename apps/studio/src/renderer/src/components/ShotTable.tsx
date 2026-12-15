@@ -3,6 +3,7 @@ import { Images, RefreshCw, Brush } from 'lucide-react'
 import type { Sequence, Shot, ShotSize } from '@conti/domain'
 import { useProject } from '../state/project'
 import { GROUP_COLORS } from './Timeline'
+import ShotEditor from './ShotEditor'
 
 const SIZES: ShotSize[] = ['EWS', 'WS', 'MWS', 'MS', 'MCU', 'CU', 'ECU', 'POV', 'INSERT', 'OTS']
 const STATUS: Record<string, { icon: string; label: string }> = {
@@ -223,7 +224,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
                 {open && (
                   <tr className="bg-accent-soft/40" data-testid="shot-detail-row">
                     <td colSpan={7} className="px-3 pb-3 pt-1">
-                      <ShotFacts shot={s} />
+                      <ShotEditor shot={s} sequence={sequence} />
                     </td>
                   </tr>
                 )}
@@ -234,41 +235,5 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
         </table>
       </div>
     </section>
-  )
-}
-
-/** 고른 샷의 묘사·대사·카메라 전체 (표 칸에서 잘리는 내용) */
-function ShotFacts({ shot }: { shot: Shot }) {
-  const tag = (t: string) => t.replace(/^@(loc_|prop_)?/, '')
-  const facts: Array<[string, string]> = [
-    ['샷', [shot.sizeCode, shot.angle, shot.cameraMove, shot.fovDeg ? `${shot.fovDeg}°` : '', shot.durationSec ? `${shot.durationSec}초` : ''].filter(Boolean).join(' · ')],
-    ['인물', shot.characters.map(tag).join(', ')],
-    ['장소', shot.location ? tag(shot.location) : ''],
-    ['소품', shot.props.map(tag).join(', ')],
-  ]
-  return (
-    <div className="space-y-1.5 rounded-md border border-line/70 bg-bg/70 p-2.5 text-[12px] leading-relaxed">
-      <div>
-        <span className="mr-2 text-[10.5px] text-muted">묘사</span>
-        <span className="whitespace-pre-wrap">{shot.actionKo || '—'}</span>
-      </div>
-      {shot.dialogue.map((d, i) => (
-        <div key={i}>
-          <span className="mr-2 rounded bg-dialog/30 px-1 text-[10.5px]">{d.speaker ?? '대사'}</span>
-          {d.paren && <span className="mr-1 text-muted">({d.paren})</span>}
-          <span className="whitespace-pre-wrap">{d.text}</span>
-        </div>
-      ))}
-      <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11.5px] text-muted">
-        {facts
-          .filter(([, v]) => v)
-          .map(([k, v]) => (
-            <span key={k}>
-              <span className="mr-1 text-[10.5px]">{k}</span>
-              <span className="text-ink/80">{v}</span>
-            </span>
-          ))}
-      </div>
-    </div>
   )
 }

@@ -102,7 +102,7 @@ export function buildContiPrompt(i: ContiPromptInput): BuiltPrompt {
       const n = refIndex.get(t)
       const noun = a?.kind === 'prop' ? 'the prop' : a?.kind === 'loc' ? 'the location' : 'the character'
       if (n) return `${noun} from reference image ${n} (100% matches the reference)`
-      return clean(a?.anchorEn) || a?.nameKo || t.replace(/^@(prop_|loc_)?/, '')
+      return clean(a?.anchorEn).replace(/\.$/, '') || a?.nameKo || t.replace(/^@(prop_|loc_)?/, '')
     })
   if (subjects.length) lines.push(`Subjects: ${subjects.join('; ')}.`)
 

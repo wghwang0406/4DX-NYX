@@ -12,7 +12,7 @@ const VIDEO = [
   { v: 'multishot', label: '멀티샷' },
   { v: 'oneTake', label: '한 테이크' },
 ] as const
-const chip = (on: boolean) => `rounded px-1.5 py-0.5 ${on ? 'bg-accent/20 text-ink' : 'text-muted hover:text-ink'}`
+const chip = (on: boolean) => `rounded px-2.5 py-1 text-[12px] font-medium ${on ? 'bg-accent text-white shadow-sm' : 'text-muted hover:bg-panel-2 hover:text-ink'}`
 const clean = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')
 
 /**
@@ -81,21 +81,25 @@ export default function GroupControls({ sequence, shotNo }: { sequence: Sequence
         <span className="h-2.5 w-2.5 rounded-sm" style={{ background: GROUP_COLORS[gi % GROUP_COLORS.length] }} />
         멀티샷 {nos[0]}–{nos[nos.length - 1]} <span className="text-muted">({nos.length}컷)</span>
       </span>
-      <span className="flex items-center gap-1">
-        <span className="text-muted">이미지</span>
+      <span className="flex items-center gap-1.5">
+        <span className="font-medium text-ink/80">이미지</span>
+        <span className="flex rounded-md border border-line bg-panel p-0.5">
         {IMAGE.map((o) => (
           <button key={o.v} data-group-image={o.v} onClick={() => run(() => api.updateGroup(sequence.seq, g.id, { image: o.v }))} className={chip(g.image === o.v)}>
             {o.label}
           </button>
         ))}
+        </span>
       </span>
-      <span className="flex items-center gap-1">
-        <span className="text-muted">영상</span>
+      <span className="flex items-center gap-1.5">
+        <span className="font-medium text-ink/80">영상</span>
+        <span className="flex rounded-md border border-line bg-panel p-0.5">
         {VIDEO.map((o) => (
           <button key={o.v} data-group-video={o.v} onClick={() => run(() => api.updateGroup(sequence.seq, g.id, { video: o.v }))} className={chip(g.video === o.v)}>
             {o.label}
           </button>
         ))}
+        </span>
       </span>
       <span className="flex items-center gap-1 text-muted">
         <button data-testid="group-add-next" disabled={!after || g.shotIds.length >= 9} onClick={() => after && run(() => api.group(sequence.seq, [...g.shotIds, after.id], { image: g.image, video: g.video }))} className="rounded px-1 hover:text-ink disabled:opacity-40">

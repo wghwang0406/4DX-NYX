@@ -78,6 +78,10 @@ export interface Api {
     group(seq: string, shotIds: string[], opts?: { image?: 'each' | 'grid'; video?: 'cuts' | 'multishot' | 'oneTake' }): Promise<void>
     updateGroup(seq: string, groupId: string, patch: { image?: 'each' | 'grid'; video?: 'cuts' | 'multishot' | 'oneTake' }): Promise<void>
     ungroup(seq: string, groupId: string): Promise<void>
+    /** 샷 표에서 한글로 고치기 — 영문 슬롯을 맞추고(묘사는 AI 가 영문으로), 이미 그림이 있으면 재생성 필요 */
+    editShot(seq: string, shotId: string, patch: ShotEditPatch): Promise<{ stale: boolean; actionEn?: string; warn?: string }>
+    /** 이 샷이 실제로 넘길 프롬프트 (콘티·룩 / 최종 이미지) — 무료 */
+    promptPreview(seq: string, shotNo: string): Promise<{ conti?: { prompt: string; refs: string[]; style: string }; image?: { prompt: string; refs: string[]; direct: boolean; grid: boolean }; notes: string[] }>
     /** 영상 단위 설정 (단위의 첫 컷) — 준 칸만 바뀐다. null 이면 그 칸을 자동으로 되돌린다 */
     setVideoPlan(seq: string, shotId: string, patch: Record<string, unknown>): Promise<void>
     /** 영상 단위별 예상 크레딧 (generate cost — 무료). 실패한 단위는 error */
@@ -161,4 +165,19 @@ export interface LookPatch {
   style?: 'live' | 'anime' | '3d' | 'custom'
   customKo?: string
   confirmed?: boolean
+}
+
+/** 샷 표 펼친 칸 고치기 — 준 칸만. slots = 영문 프롬프트 슬롯 직접 (빈 값이면 지움) */
+export interface ShotEditPatch {
+  sizeCode?: string | null
+  angle?: string | null
+  cameraMove?: string | null
+  fovDeg?: number | null
+  durationSec?: number | null
+  characters?: string[]
+  location?: string | null
+  props?: string[]
+  actionKo?: string
+  dialogue?: Array<{ speaker?: string; text: string; paren?: string; lineN?: number }>
+  slots?: Record<string, string>
 }
