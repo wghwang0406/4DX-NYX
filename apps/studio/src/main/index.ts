@@ -310,6 +310,21 @@ function createWindow(): BrowserWindow {
           await js(`document.querySelector('[data-shot-row="0040"]').click()`)
           await wait(500)
           await snap('merge-image-row')
+          // 고른 컷을 한 번 더 누르면 펼친 칸이 닫힘
+          r.openBefore = await js(`!!document.querySelector('[data-shot-row="0040"][data-open]') && !!document.querySelector('[data-testid=shot-editor]')`)
+          await js(`document.querySelector('[data-shot-row="0040"]').click()`)
+          await wait(300)
+          r.openAfter = await js(`!!document.querySelector('[data-shot-row="0040"][data-open]') || !!document.querySelector('[data-testid=shot-editor]')`)
+          r.timeline = await js(`!!document.querySelector('[data-testid=timeline]') || document.querySelectorAll('button[data-shot]').length`)
+          // 끝 컷 번호를 쳐서 묶기 — 0040 부터 0060 까지
+          await js(`(() => { const el = document.querySelector('[data-testid=group-to]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '60'); el.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
+          await wait(200)
+          await js(`document.querySelector('[data-testid=group-to-go]').click()`)
+          await wait(800)
+          {
+            const q = JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/episodes/EP01/sequences/S41.json'), 'utf8'))
+            r.typedGroup = (q.groups ?? []).map((g: { shotIds: string[] }) => g.shotIds.map((id) => q.shots.find((x: { id: string; no: string }) => x.id === id)?.no).join(','))
+          }
           r.makeLabel = await js(`document.querySelector('[data-testid=make-by-kind]')?.textContent`)
           await js(`document.querySelector('[data-testid=make-by-kind]').click()`)
           await until(`[...document.querySelectorAll('div')].filter(d => d.children.length === 0 && /장 생성$/.test(d.textContent)).length >= 2`, 15000)
@@ -613,6 +628,7 @@ function createWindow(): BrowserWindow {
           await wait(800)
           r.groupAfterVideo = ((await s41()).groups ?? []).map((g: { shotIds: string[] }) => g.shotIds.length)
           r.flowMissing = await js(`document.querySelector('[data-testid=video-flow-missing]')?.textContent ?? null`)
+          r.videoPreview = await js(`document.querySelector('[data-testid=video-preview]')?.textContent.slice(0, 120)`)
           await click('[data-video-model="kling3_0"]')
           await wait(700)
           r.klingWarn = await js(`document.querySelector('[data-testid=video-unit-detail]')?.textContent.includes('첫·끝 2장만')`)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ChevronDown, ChevronRight, Clapperboard, Coins, Film, Plus, X } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight, Clapperboard, Coins, Plus, X } from 'lucide-react'
 import { ASSET_VIEWS, VIDEO_MODELS, videoUnits, type Asset, type Sequence, type VideoModel, type VideoUnit } from '@conti/domain'
 import { fileUrl } from '../data/adapters'
 import { useProject } from '../state/project'
@@ -78,6 +78,56 @@ function FlowEditor({ unit, onSave }: { unit: VideoUnit; onSave: (noteKo: string
   )
 }
 
+/**
+ * 고른 영상 크게 — 만들어진 영상이 있으면 재생(버전 고르기), 없으면 시작 프레임과 키프레임을 보여 준다.
+ * 영상 버전은 단위의 첫 컷 패널(versions.video)에 쌓인다 (생성이 켜지면).
+ */
+function VideoPreview({ sequence, unit }: { sequence: Sequence; unit?: VideoUnit }) {
+  if (!unit) return <section className="rounded-lg border border-line bg-panel" />
+  const anchor = sequence.shots.find((x) => x.id === unit.id)
+  const versions = [...(anchor?.panels.flatMap((p) => p.versions.video ?? []) ?? [])].sort((a, b) => b.n - a.n)
+  const curId = anchor?.stages.video.currentVersionId
+  const cur = versions.find((v) => v.id === curId) ?? versions[0]
+  const range = unit.shots.length > 1 ? `${unit.shots[0].no}–${unit.shots[unit.shots.length - 1].no}` : unit.shots[0].no
+  return (
+    <section data-testid="video-preview" className="flex min-h-0 flex-col rounded-lg border border-line bg-panel">
+      <div className="flex h-9 shrink-0 items-center gap-2 px-3 text-[12.5px] font-medium">
+        <span className="font-mono text-accent">{range}</span> 영상
+        <span className="text-[11px] font-normal text-muted">
+          {FORMAT_LABEL[unit.format]} · {VIDEO_MODELS[unit.model].label} · {unit.durationSec}초 · {STATUS_LABEL[anchor?.stages.video.status ?? 'none'] ?? ''}
+        </span>
+      </div>
+      <div className="relative mx-3 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-md bg-black">
+        {cur ? (
+          <video key={cur.id} data-testid="video-player" src={fileUrl(cur.file)} controls className="max-h-full max-w-full" />
+        ) : unit.keyframes[0] ? (
+          <>
+            <img src={fileUrl(unit.keyframes[0])} alt="" className="max-h-full max-w-full object-contain opacity-60" draggable={false} />
+            <div className="absolute inset-x-0 bottom-3 text-center text-[12px] text-white/80" data-testid="video-empty">
+              아직 영상이 없습니다 — 영상 생성은 보류 중입니다 (지금은 시작 프레임)
+            </div>
+          </>
+        ) : (
+          <div className="text-[12px] text-white/50">시작 프레임이 없습니다 — Storyboard / Image 에서 그림을 먼저 만드세요</div>
+        )}
+      </div>
+      <div className="flex h-[64px] shrink-0 items-center gap-1.5 overflow-x-auto px-3 py-2" data-testid="video-preview-versions">
+        {versions.length === 0 && <span className="text-[11px] text-muted">버전 없음 — 영상을 만들면 여기에 쌓이고 이전 것은 지워지지 않습니다</span>}
+        {versions.map((v) => (
+          <button
+            key={v.id}
+            onClick={() => anchor && void window.conti.api.sequence.setCurrentVersion(sequence.seq, anchor.id, v.id, 'video')}
+            className={`relative h-12 w-20 shrink-0 overflow-hidden rounded border ${v.id === cur?.id ? 'border-accent' : 'border-line'}`}
+          >
+            <video src={fileUrl(v.file)} muted className="h-full w-full object-cover" />
+            <span className="absolute left-0.5 top-0.5 rounded bg-black/70 px-1 text-[9.5px] text-white">v{v.n}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
 export default function VideoView({ sequence, selectedShot, onSelect }: { sequence: Sequence; selectedShot: string | null; onSelect: (shotNo: string) => void }) {
   const { project } = useProject()
   const aspect = project?.defaults.aspect ?? '16:9'
@@ -146,7 +196,8 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
         </div>
       </section>
       {err && <div className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-[12px] text-red-300">{err}</div>}
-      <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-line bg-panel">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-3">
+      <div className="min-h-0 overflow-y-auto rounded-lg border border-line bg-panel">
         {!units.length && <div className="flex h-full items-center justify-center text-[12px] text-muted">샷이 없습니다 — Storyboard 에서 샷 분해를 먼저 하세요</div>}
         {units.map((u) => {
           const anchor = u.shots[0]
@@ -205,9 +256,6 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                 {u.warnings.length > 0 && <AlertTriangle size={14} className="shrink-0 text-amber-400" />}
                 <span className="w-24 text-right text-[11px] text-muted">{e ? (e.error ? '견적 실패' : `≈ ${e.credits} 크레딧`) : ''}</span>
                 <span className="w-16 text-right text-[11px] text-muted">{STATUS_LABEL[anchor.stages.video.status] ?? anchor.stages.video.status}</span>
-                <div className="flex h-12 w-20 shrink-0 items-center justify-center rounded border border-dashed border-line text-muted">
-                  <Film size={15} />
-                </div>
               </div>
               {isOpen && (
                 <div data-testid="video-unit-detail" className="grid grid-cols-[96px_1fr] items-start gap-x-3 gap-y-2 px-10 pb-3 text-[12px]">
@@ -293,6 +341,8 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
             </div>
           )
         })}
+      </div>
+      <VideoPreview sequence={sequence} unit={units.find((u) => u.shots.some((x) => x.no === selectedShot)) ?? units[0]} />
       </div>
     </div>
   )

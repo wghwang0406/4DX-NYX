@@ -238,13 +238,20 @@ function Shell() {
   // 고른 컷의 종류 — 스토리보드면 스케치 크게·버전 막대, 이미지면 최종 이미지 크게
   const selShot = sequence?.shots.find((x) => x.no === selectedShot)
   const selKind = selShot ? frameKind(selShot, project) : 'board'
+  const showVersions = !!(sequence && selectedShot && selKind === 'board')
+  // 기본 종류가 이미지면 타임라인은 Video 에서만 (이미지 화면엔 필요 없다)
+  const showTimeline = !sequence || project?.look.mode !== 'look'
 
   if (!root && !demoMode()) return <StartScreen />
 
   const workArea =
     nav === 'Conti' ? (
       // Storyboard = 스토리보드 + 이미지 한 화면: 위 기본 종류·룩 막대 / 왼쪽 묶기·영상 모델·컷 표(컷마다 종류) / 오른쪽 고른 컷 크게·시트 / 아래 버전·타임라인
-      <div className={`grid min-h-0 flex-1 gap-2 p-3 pt-0 ${sequence && selectedShot && selKind === 'board' ? 'grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)_minmax(0,0.55fr)]'}`}>
+      <div
+        className={`grid min-h-0 flex-1 gap-2 p-3 pt-0 ${
+          showVersions ? (showTimeline ? 'grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)_auto]') : showTimeline ? 'grid-rows-[auto_minmax(0,1fr)_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)]'
+        }`}
+      >
         <div className="flex min-w-0 flex-col gap-1.5">
           {project && <LookSettings variant="compact" />}
           {sequence && <ReviewPanel area="shots" seq={sequence.seq} ep={sequence.ep} />}
@@ -303,8 +310,8 @@ function Shell() {
             }}
           />
         )}
-        {sequence && selectedShot && selKind === 'board' && <VersionsBar sequence={sequence} selectedShot={selectedShot} />}
-        <Timeline scene={scene!} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={sequence ? changeDuration : undefined} playing={playing} onPlayPause={playPause} />
+        {showVersions && sequence && selectedShot && <VersionsBar sequence={sequence} selectedShot={selectedShot} />}
+        {showTimeline && <Timeline scene={scene!} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={sequence ? changeDuration : undefined} playing={playing} onPlayPause={playPause} />}
       </div>
     ) : nav === 'Video' && sequence ? (
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_minmax(0,0.5fr)] gap-2 pb-3">

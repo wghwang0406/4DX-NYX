@@ -84,6 +84,8 @@ export const Panel = z.object({
     .object({
       conti: z.array(Version).default([]),
       image: z.array(Version).default([]),
+      /** 영상 (생성이 켜지면 쌓인다) — 영상 단위의 첫 컷 패널에 둔다 */
+      video: z.array(Version).optional(),
     })
     .default({ conti: [], image: [] }),
 })

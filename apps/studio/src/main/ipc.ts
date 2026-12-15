@@ -292,13 +292,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
   ipcMain.handle('sequence:updateGroup', (_e, seq: string, groupId: string, patch) => requireStore().updateGroup(seq, groupId, patch))
   ipcMain.handle('sequence:ungroup', (_e, seq: string, groupId: string) => requireStore().ungroup(seq, groupId))
   ipcMain.handle('sequence:promoteLook', (_e, seq: string, shotNos: string[] | 'all', force?: boolean) => requireStore().promoteLookToImage(seq, shotNos, force))
-  ipcMain.handle('sequence:setCurrentVersion', (_e, seq: string, shotId: string, versionId: string, stage: 'conti' | 'image' = 'conti') => {
+  ipcMain.handle('sequence:setCurrentVersion', (_e, seq: string, shotId: string, versionId: string, stage: 'conti' | 'image' | 'video' = 'conti') => {
     const s = requireStore()
     const q = s.getSequence(seq)
     const shot = q?.shots.find((x) => x.id === shotId)
     if (!shot) throw new Error('샷이 없습니다')
-    const st = stage === 'image' ? 'image' : 'conti'
-    if (!shot.panels.some((p) => p.versions[st].some((v) => v.id === versionId))) throw new Error('버전이 없습니다')
+    const st = stage === 'image' || stage === 'video' ? stage : 'conti'
+    if (!shot.panels.some((p) => (p.versions[st] ?? []).some((v) => v.id === versionId))) throw new Error('버전이 없습니다')
     return s.updateShot(seq, shotId, { stages: { ...shot.stages, [st]: { ...shot.stages[st], currentVersionId: versionId, status: 'review', updatedAt: Date.now() } } })
   })
 

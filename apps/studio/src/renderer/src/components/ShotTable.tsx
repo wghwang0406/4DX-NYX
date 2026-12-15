@@ -34,6 +34,8 @@ const KIND_LABEL: Record<FrameKind, string> = { board: '스토리보드', image:
 export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
   const { project } = useProject()
   const [editing, setEditing] = useState<{ id: string; field: 'actionKo' } | null>(null)
+  // 고른 컷을 한 번 더 누르면 펼친 칸을 닫는다 (다른 컷을 고르면 다시 펼침)
+  const [folded, setFolded] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const shots = sequence.shots.filter((s) => !s.deleted)
   const kindOf = (s: Shot) => frameKind(s, project)
@@ -96,9 +98,9 @@ export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
             disabled={!needs.length}
             onClick={() => void requestByKind(needs.map((s) => s.no))}
             className="flex items-center gap-1 rounded-md bg-accent px-2 py-1 text-[11.5px] font-medium text-white hover:brightness-110 disabled:opacity-40"
-            title="아직 없거나 재생성 필요한 컷을 고른 종류대로 — 스토리보드 컷은 스케치, 이미지 컷은 최종 이미지 (승인 카드, 1장만 먼저 가능)"
+            title="아직 없거나 재생성 필요한 컷 전체 — 컷마다 정한 종류대로(보드 = 스케치, 이미지 = 완성 이미지). 승인 카드에서 1장만 먼저 가능"
           >
-            <Images size={12} /> 고른 종류대로 만들기 {needs.length ? `(${needs.length})` : ''}
+            <Images size={12} /> 전체 생성 {needs.length ? `(${needs.length})` : ''}
           </button>
         </span>
       </div>
@@ -112,7 +114,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
               <th className="w-16 px-2 py-1.5">장소</th>
               <th className="w-16 px-2 py-1.5">소품</th>
               <th className="px-2 py-1.5">묘사</th>
-              <th className="w-[92px] px-1 py-1.5">종류 · 그림</th>
+              <th className="w-[100px] px-1 py-1.5">종류</th>
             </tr>
           </thead>
           <tbody>
@@ -120,10 +122,22 @@ export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
               const kind = kindOf(s)
               const stageStatus = statusOf(s)
               const st = STATUS[stageStatus] ?? STATUS.none
-              const open = selectedShot === s.no
+              const sel = selectedShot === s.no
+              const open = sel && folded !== s.no
               return (
                 <Fragment key={s.id}>
-                <tr data-shot-row={s.no} onClick={() => onSelect(s.no)} className={`cursor-pointer border-t border-line/60 ${open ? 'bg-accent-soft' : 'hover:bg-panel-2'}`}>
+                <tr
+                  data-shot-row={s.no}
+                  data-open={open || undefined}
+                  onClick={() => {
+                    if (sel) setFolded(open ? s.no : null)
+                    else {
+                      setFolded(null)
+                      onSelect(s.no)
+                    }
+                  }}
+                  className={`cursor-pointer border-t border-line/60 ${sel ? 'bg-accent-soft' : 'hover:bg-panel-2'}`}
+                >
                   <td className="px-3 py-1.5 font-mono" style={groupOf(s.id) >= 0 ? { boxShadow: `inset 3px 0 0 ${GROUP_COLORS[groupOf(s.id) % GROUP_COLORS.length]}` } : undefined} title={groupOf(s.id) >= 0 ? '멀티샷 묶음' : undefined}>
                     {s.no}
                   </td>
@@ -196,21 +210,22 @@ export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
                       <option value="image">이미지</option>
                     </select>
                   <span className="text-center" title={`${KIND_LABEL[kind]} — ${st.label}`}>
-                    <span className="inline-flex items-center gap-1">
-                      {st.icon}
-                      {(stageStatus === 'stale' || stageStatus === 'failed') && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            void requestByKind([s.no])
-                          }}
-                          className="rounded border border-line px-1 text-[10px] text-muted hover:text-ink"
-                          title="이 컷만 재생성"
-                        >
-                          ↻
-                        </button>
-                      )}
-                    </span>
+                    {stageStatus === 'stale' || stageStatus === 'failed' ? (
+                      // 재생성 필요·실패 = 표시 자체가 버튼 (누르면 이 컷만 다시)
+                      <button
+                        data-testid="row-regen"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void requestByKind([s.no])
+                        }}
+                        className="rounded px-0.5 hover:bg-panel-2"
+                        title={`${st.label} — 눌러서 이 컷만 다시 생성`}
+                      >
+                        {st.icon}
+                      </button>
+                    ) : (
+                      st.icon
+                    )}
                   </span>
                     </span>
                   </td>

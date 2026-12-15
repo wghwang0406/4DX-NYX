@@ -10,6 +10,51 @@ const VIDEO = [
 ] as const
 const btn = 'rounded-md border border-line bg-panel px-2 py-0.5 text-[11.5px] text-ink/85 hover:border-accent hover:text-ink disabled:opacity-40'
 const chip = (on: boolean) => `rounded px-2.5 py-1 text-[12px] font-medium ${on ? 'bg-accent text-white shadow-sm' : 'text-muted hover:bg-panel-2 hover:text-ink'}`
+/** "50", "050", "0050" → 시퀀스의 샷 번호와 맞춘다 */
+const matchNo = (typed: string, nos: string[]) => {
+  const t = typed.trim()
+  if (!t) return undefined
+  return nos.find((n) => n === t) ?? nos.find((n) => /^\d+$/.test(t) && Number(n) === Number(t))
+}
+
+/** 끝 컷 번호를 직접 쳐서 묶기 — Enter 나 [묶기] */
+function EndInput({ from, nos, current, onPick, testid }: { from: number; nos: string[]; current?: string; onPick: (endIdx: number) => void; testid: string }) {
+  const [v, setV] = useState('')
+  const [bad, setBad] = useState(false)
+  const go = () => {
+    const no = matchNo(v, nos)
+    const idx = no ? nos.indexOf(no) : -1
+    if (idx <= from || idx - from + 1 > 9) {
+      setBad(true)
+      return
+    }
+    setBad(false)
+    setV('')
+    onPick(idx)
+  }
+  return (
+    <span className="flex items-center gap-1">
+      <input
+        data-testid={testid}
+        value={v}
+        onChange={(e) => {
+          setV(e.target.value)
+          setBad(false)
+        }}
+        onKeyDown={(e) => e.key === 'Enter' && go()}
+        placeholder={current ?? nos[Math.min(nos.length - 1, from + 3)]}
+        className={`w-16 rounded border bg-bg px-1.5 py-0.5 font-mono text-[11.5px] outline-none focus:border-accent ${bad ? 'border-red-500' : 'border-line'}`}
+        title="끝 컷 번호 (예: 0050 또는 50) — 2~9컷까지"
+      />
+      <span>까지</span>
+      <button data-testid={`${testid}-go`} disabled={!v.trim()} onClick={go} className={btn}>
+        묶기
+      </button>
+      {bad && <span className="text-[11px] text-warn">뒤쪽 컷 번호로, 9컷까지</span>}
+    </span>
+  )
+}
+
 const clean = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')
 
 /**
@@ -63,7 +108,12 @@ export default function GroupControls({ sequence, shotNo }: { sequence: Sequence
             ))}
           </select>
         )}
-        <span>묶기</span>
+        {counts.length > 0 && (
+          <>
+            <span className="ml-1">또는</span>
+            <EndInput from={i} nos={live.map((s) => s.no)} testid="group-to" onPick={(end) => groupN(end - i + 1)} />
+          </>
+        )}
         {!counts.length && <span>(뒤에 컷이 없습니다)</span>}
         {err && <span className="text-warn">{err}</span>}
       </div>
@@ -87,6 +137,19 @@ export default function GroupControls({ sequence, shotNo }: { sequence: Sequence
           </button>
         ))}
         </span>
+      </span>
+      <span className="flex items-center gap-1 text-muted">
+        <span>끝 컷</span>
+        <EndInput
+          from={live.findIndex((s) => s.id === g.shotIds[0])}
+          nos={live.map((s) => s.no)}
+          current={nos[nos.length - 1]}
+          testid="group-end"
+          onPick={(end) => {
+            const start = live.findIndex((s) => s.id === g.shotIds[0])
+            run(() => api.group(sequence.seq, live.slice(start, end + 1).map((s) => s.id), { image: 'each', video: g.video }))
+          }}
+        />
       </span>
       <span className="flex items-center gap-1">
         <button data-testid="group-add-next" disabled={!after || g.shotIds.length >= 9} onClick={() => after && run(() => api.group(sequence.seq, [...g.shotIds, after.id], { image: 'each', video: g.video }))} className={btn} title={after ? `${after.no} 까지 넣기` : '뒤에 컷이 없습니다'}>
