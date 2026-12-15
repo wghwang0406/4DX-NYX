@@ -25,8 +25,8 @@ export const STYLES = [
   { v: 'custom', label: '직접 입력' },
 ] as const
 export const MODES = [
-  { v: 'conti', label: '콘티 (흑백 스케치)', hint: '연필 선화로 구도·동선·연기만 빠르게 봅니다. 색·조명·질감은 없습니다' },
-  { v: 'look', label: '룩 (스타일 그림)', hint: '같은 구도를 아래 룩 스타일(실사·애니·3D)로, 색·조명까지 그려 완성 톤을 봅니다' },
+  { v: 'conti', label: '스토리보드', hint: '흑백 연필 스케치 — 구도·동선·연기만 빠르게 봅니다. 색·조명·질감은 없습니다' },
+  { v: 'look', label: '이미지', hint: '룩 스타일(실사·애니·3D)로 색·조명까지 그린 완성 이미지 — 그대로 영상으로 넘어갑니다' },
 ] as const
 
 /** 화면비 + 해상도 → 대략의 픽셀 크기 (긴 변 기준) */
@@ -41,7 +41,7 @@ export function pixelSize(aspect: string, res: string): string {
 export function lookSummary(p: Project): string {
   const style = STYLES.find((s) => s.v === p.look.style)?.label ?? ''
   const aspect = ASPECTS.find((a) => a.v === p.defaults.aspect)?.label ?? p.defaults.aspect
-  return `${p.look.mode === 'look' ? `룩 · ${p.look.style === 'custom' ? p.look.customKo || '직접 입력' : style}` : '콘티(스케치)'} · ${aspect} · ${p.look.resolution.toUpperCase()}`
+  return `기본 ${p.look.mode === 'look' ? '이미지' : '스토리보드'} · 룩 ${p.look.style === 'custom' ? p.look.customKo || '직접 입력' : style} · ${aspect} · ${p.look.resolution.toUpperCase()}`
 }
 
 const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-[12px] ${on ? 'border-accent bg-accent/15 text-ink' : 'border-line text-muted hover:text-ink'}`
@@ -94,14 +94,16 @@ export default function LookSettings({ variant = 'full' }: { variant?: 'full' | 
   if (variant === 'compact')
     return (
       <div data-testid="look-bar" className="flex flex-wrap items-center gap-1.5 text-[12px]">
+        <span className="text-[11px] text-muted" title="컷마다 표의 '종류'에서 바꿀 수 있습니다">기본 종류</span>
         {MODES.map((m) => (
           <button key={m.v} data-look-mode={m.v} title={m.hint} disabled={busy} onClick={() => void set({ mode: m.v, confirmed: true })} className={chip(p.look.mode === m.v)}>
             {m.label}
           </button>
         ))}
-        {p.look.mode === 'look' && (
+        {(
           <>
             <span className="mx-1 h-4 w-px bg-line" />
+            <span className="text-[11px] text-muted" title="이미지 컷이 이 스타일로 그려집니다 (스토리보드는 언제나 흑백 스케치)">룩</span>
             {STYLES.map((s) => (
               <button key={s.v} data-look-style={s.v} disabled={busy} onClick={() => void set({ style: s.v, confirmed: true })} className={chip(p.look.style === s.v)}>
                 {s.label}
@@ -116,7 +118,7 @@ export default function LookSettings({ variant = 'full' }: { variant?: 'full' | 
         <span className="ml-auto">
           <EngineSwitch compact />
         </span>
-        {p.look.mode === 'look' && customBox}
+        {customBox}
         {err && <span className="text-warn">{err}</span>}
       </div>
     )
@@ -165,7 +167,7 @@ export default function LookSettings({ variant = 'full' }: { variant?: 'full' | 
             ))}
             <span className="text-[11.5px] text-muted">{pixelSize(p.defaults.aspect, p.look.resolution)} · 4K 는 장당 크레딧이 더 듭니다</span>
           </div>
-          <span className="text-muted">무엇을 뽑나</span>
+          <span className="text-muted">기본 종류</span>
           <div className="flex flex-wrap items-center gap-1.5">
             {MODES.map((m) => (
               <button key={m.v} data-look-mode={m.v} disabled={busy} onClick={() => void set({ mode: m.v })} className={chip(p.look.mode === m.v)}>
@@ -173,7 +175,7 @@ export default function LookSettings({ variant = 'full' }: { variant?: 'full' | 
               </button>
             ))}
             <span className="text-[11.5px] text-muted">
-              {MODES.find((m) => m.v === p.look.mode)?.hint}. 둘 다 같은 샷·구도이고 장당 크레딧도 같습니다. 최종 이미지는 Images 에서 (룩을 그대로 쓰거나 다시 그림)
+              {MODES.find((m) => m.v === p.look.mode)?.hint}. 컷마다 Storyboard 표의 '종류'에서 따로 바꿀 수 있습니다. 스토리보드가 있는 컷을 이미지로 바꾸면 그 구도를 따라 그립니다
             </span>
           </div>
           <span className="text-muted">룩 스타일</span>

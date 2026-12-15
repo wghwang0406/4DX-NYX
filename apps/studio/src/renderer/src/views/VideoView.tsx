@@ -84,7 +84,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
           <div className="text-[14px] font-semibold">최종 영상 — {sequence.seq}</div>
           <div className="text-[12px] text-muted">
             영상 {units.length}개 · 합계 {durTotal}초 · 화면비 {aspect}
-            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} · 영상 모델·멀티샷은 Images 에서
+            {withWarn ? <span className="text-amber-400"> · 확인 필요 {withWarn}</span> : null} · 영상 모델·멀티샷은 Storyboard 에서
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -162,7 +162,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
               </div>
               {isOpen && (
                 <div data-testid="video-unit-detail" className="grid grid-cols-[96px_1fr] items-start gap-x-3 gap-y-2 px-10 pb-3 text-[12px]">
-                  <span className="pt-1 text-muted" title="영상 모델은 Images 에서 정합니다 — 여기서는 이 영상만 다르게">이 영상만</span>
+                  <span className="pt-1 text-muted" title="영상 모델은 Storyboard 에서 정합니다 — 여기서는 이 영상만 다르게">이 영상만</span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button data-video-model="auto" onClick={() => set(u, { model: null })} className={`rounded-md border px-2 py-0.5 ${!u.plan.model ? 'border-accent bg-accent/15' : 'border-line text-muted hover:text-ink'}`}>
                       {defaultModel ? `기본 (${VIDEO_MODELS[defaultModel].label})` : '기본 (자동)'}

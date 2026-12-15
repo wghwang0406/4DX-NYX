@@ -37,7 +37,7 @@ async function splitGridImage(abs: string, rows: number, cols: number): Promise<
 
 const SPEND_LABEL: Record<string, string> = { conti_generate: '룩(콘티)', assets_generate: '에셋 시트', image_generate: '최종 이미지', image_edit: '이미지 수정', panel_restyle: '다시 그리기' }
 const spendTarget = (v: SpendRequestView, shotNo?: string) => ({
-  nav: v.kind === 'assets_generate' ? 'Assets' : v.kind === 'image_generate' ? 'Images' : 'Conti',
+  nav: v.kind === 'assets_generate' ? 'Assets' : v.kind === 'image_generate' ? 'Conti' : 'Conti',
   seq: v.seq,
   shotNo: shotNo ?? v.shots?.[0],
 })
@@ -131,6 +131,7 @@ export class AgentHost {
           return { data: { items: inp.map((x) => ({ id: x.id, field: x.field, ko: `[번역] ${x.en}` })) } }
         }
         if ('promptKo' in props) return { data: { promptKo: `[번역] ${(/<<<PROMPT\n([\s\S]*?)\nPROMPT>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
+        if ('actions' in props) return { data: { actions: [...req.prompt.matchAll(/^- (\d{4}): (.*)$/gm)].map((m) => ({ no: m[1], actionEn: `[fake] ${m[2]}` })) } }
         if ('actionEn' in props) return { data: { actionEn: `[fake] ${(/<<<ACTION\n([\s\S]*?)\nACTION>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
         if ('instructionEn' in props) return { data: { instructionEn: `[fake] ${(/<<<EDIT\n([\s\S]*?)\nEDIT>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
         if ('styleEn' in props) return { data: { styleEn: `[fake] ${(/<<<STYLE\n([\s\S]*?)\nSTYLE>>>/.exec(req.prompt) ?? [])[1] ?? ''} style.` } }
@@ -163,6 +164,39 @@ export class AgentHost {
     return en
   }
 
+  /**
+   * 생성 전에: 영문 Action 이 없는 컷의 한글 묘사를 한 번에 영문으로 (프롬프트에 한글이 섞이면 그림이 흔들린다).
+   * 실패해도 생성은 막지 않는다 — 한글이 그대로 들어간다.
+   */
+  async fillActionEn(seq: string, nos: string[]): Promise<void> {
+    const s = this.store.getSequence(seq)
+    if (!s) return
+    const todo = s.shots.filter((x) => !x.deleted && nos.includes(x.no) && !x.promptSlots?.actionStateEn && /[가-힣]/.test(x.actionKo ?? ''))
+    if (!todo.length) return
+    try {
+      const run = await this.aiRunner()
+      const prompt = [
+        'Rewrite each Korean storyboard shot description as ONE English sentence for an image prompt "Action:" line.',
+        'Describe the visible STATE at this moment (who, where in frame, body and hands, what is happening), not a sequence of transitions. Present tense, concrete, no camera or lens words, no character appearance, no real names or brands. Keep sounds out unless visible.',
+        'Return one item per shot number.',
+        ...todo.map((x) => `- ${x.no}: ${x.actionKo.replace(/\s+/g, ' ').trim()}`),
+      ].join('\n')
+      const r = await run<{ actions: Array<{ no: string; actionEn: string }> }>({
+        prompt,
+        images: [],
+        schema: { type: 'object', properties: { actions: { type: 'array', items: { type: 'object', properties: { no: { type: 'string' }, actionEn: { type: 'string' } }, required: ['no', 'actionEn'] } } }, required: ['actions'] },
+      })
+      for (const a of r.data.actions ?? []) {
+        const shot = todo.find((x) => x.no === a.no)
+        const en = (a.actionEn ?? '').trim()
+        if (shot && en) await this.store.updateShot(seq, shot.id, { promptSlots: { ...(shot.promptSlots ?? {}), actionStateEn: en } })
+      }
+      log('info', `묘사 영문 ${r.data.actions?.length ?? 0}컷 (${seq})`)
+    } catch (e) {
+      log('warn', `묘사 영문 실패 — 한글이 그대로 들어갑니다: ${(e as Error).message}`)
+    }
+  }
+
   private promptKoCache = new Map<string, string>()
   /** 프롬프트 보기 KR — 영문 프롬프트를 읽기 쉬운 한국어로 (보기용, 생성에는 영문이 들어간다). 같은 글은 한 번만 */
   async promptToKo(en: string): Promise<string> {
@@ -187,14 +221,14 @@ export class AgentHost {
   async promptPreview(seq: string, shotNo: string): Promise<{ conti?: { prompt: string; refs: string[]; style: string }; image?: { prompt: string; refs: string[]; direct: boolean; grid: boolean }; notes: string[] }> {
     const { models } = this.requireEngine()
     const project = this.store.getProject()
-    const style = project.look.mode === 'look' ? 'cinematic' : project.defaults.contiStyle
+    const style = 'sketch' as const // 스토리보드 = 흑백 스케치 (룩 스타일은 이미지)
     const out: Awaited<ReturnType<AgentHost['promptPreview']>> = { notes: [] }
     const pick = (plans: Awaited<ReturnType<typeof planRequest>>['plans']) =>
       plans.find((p) => p.target.type === 'shot' && (p.target.shotNo === shotNo || p.target.grid?.shotNos.includes(shotNo)))
     try {
       const c = await planRequest({ store: this.store, models }, 'conti_generate', { seq, shots: [shotNo], style }, 'approved')
       const p = pick(c.plans)
-      if (p) out.conti = { prompt: p.prompt, refs: p.refs.map((r) => r.label), style: style === 'cinematic' ? '룩' : '콘티' }
+      if (p) out.conti = { prompt: p.prompt, refs: p.refs.map((r) => r.label), style: '스토리보드' }
     } catch (e) {
       out.notes.push(`콘티: ${(e as Error).message}`)
     }
@@ -733,6 +767,7 @@ export class AgentHost {
     const { mcp } = this.requireEngine()
     const count = await this.countFor(kind, args)
     if (!count) throw new Error('생성할 대상이 없습니다')
+    if ((kind === 'conti_generate' || kind === 'image_generate') && args.seq) await this.fillActionEn(String(args.seq), (args.shots as string[] | undefined) ?? [])
     const req = mcp.createSpendRequest(kind, count, args)
     return this.spends.get(req.requestId)!
   }
@@ -763,6 +798,7 @@ export class AgentHost {
     const req = mcp.getSpendRequest(requestId)
     if (!req) throw new Error('요청이 없습니다')
     const args = this.argsWithEngine(req, engine, model)
+    if ((req.kind === 'conti_generate' || req.kind === 'image_generate') && args.seq) await this.fillActionEn(String(args.seq), (args.shots as string[] | undefined) ?? [])
     const r = await planRequest({ store: this.store, models }, req.kind, args, 'approved', { includeNeighbors })
     return {
       engine: engineFor({ store: this.store, models }, args),

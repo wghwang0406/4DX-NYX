@@ -171,6 +171,8 @@ export interface LookPatch {
 
 /** 샷 표 펼친 칸 고치기 — 준 칸만. slots = 영문 프롬프트 슬롯 직접 (빈 값이면 지움) */
 export interface ShotEditPatch {
+  /** 스토리보드 / 이미지 — null 이면 프로젝트 기본 */
+  frame?: 'board' | 'image' | null
   sizeCode?: string | null
   angle?: string | null
   cameraMove?: string | null

@@ -251,7 +251,7 @@ function SpendCard({
   onDecide: (d: 'approved' | 'rejected' | 'pilot', engine?: 'higgsfield' | 'codex', model?: string) => void
 }) {
   const label: Record<string, string> = {
-    conti_generate: '콘티',
+    conti_generate: '스토리보드',
     assets_generate: '에셋',
     image_edit: '이미지 수정',
     panel_restyle: '다시 그리기',

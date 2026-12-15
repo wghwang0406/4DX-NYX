@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Maximize2 } from 'lucide-react'
-import { assetSeqs } from '@conti/domain'
+import { assetSeqs, frameKind } from '@conti/domain'
 import Sidebar from './components/Sidebar'
 import Header from './components/Header'
 import Player from './components/Player'
@@ -71,7 +71,7 @@ function Shell() {
 
   const demo = !root
   const scenes: Scene[] = useMemo(
-    () => (demo ? demoScenes : sequences.map((s) => sequenceToScene(s, project?.title ?? ''))),
+    () => (demo ? demoScenes : sequences.map((s) => sequenceToScene(s, project?.title ?? '', 'conti', project))),
     [demo, sequences, project],
   )
   const activeSeq = demo ? demoScenes[0].seq : seq
@@ -126,7 +126,7 @@ function Shell() {
     setPlaying(false)
   }, [nav, videoTab])
 
-  // 타임라인이 있는 화면(Conti·Images) — 재생은 타임라인이 맡고, 원본 영상 탭이면 플레이어(<video>)가 맡는다
+  // 타임라인이 있는 화면(Storyboard·Video) — 재생은 타임라인이 맡고, 원본 영상 탭이면 플레이어(<video>)가 맡는다
   const timelineScreen = (nav === 'Conti' || nav === 'Video') && !!scene
   const timelineScene = nav === 'Video' && videoScene ? videoScene : scene
   const lastTick = useRef(0)
@@ -225,7 +225,7 @@ function Shell() {
   // Conti 에서 아무 컷도 안 골랐으면 첫 컷을 고른다 (컷 상세가 비지 않게). 위의 씬 전환 초기화보다 뒤에 둔다.
   const firstShot = scene?.shots[0]?.no
   useEffect(() => {
-    if ((nav === 'Conti' || nav === 'Images' || nav === 'Video') && !selectedShot && firstShot) selectShot(firstShot)
+    if ((nav === 'Conti' || nav === 'Video') && !selectedShot && firstShot) selectShot(firstShot)
   }, [nav, selectedShot, firstShot, selectShot])
 
   const changeDuration = useCallback(
@@ -235,30 +235,28 @@ function Shell() {
     [sequence],
   )
 
+  // 고른 컷의 종류 — 스토리보드면 스케치 크게·버전 막대, 이미지면 최종 이미지 크게
+  const selShot = sequence?.shots.find((x) => x.no === selectedShot)
+  const selKind = selShot ? frameKind(selShot, project) : 'board'
+
   if (!root && !demoMode()) return <StartScreen />
 
   const workArea =
-    nav === 'Images' && sequence ? (
-      // Images = 영상으로 넘어갈 최종 이미지: 목록 + 고른 샷의 이미지 크게 + 타임라인
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 pt-0">
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
-          <div className="flex min-h-0 flex-col gap-2">
-            {selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
-            <VideoModelBar sequence={sequence} shotNo={selectedShot} />
-            <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} stage="image" />
-          </div>
-          <ShotPreview sequence={sequence} selectedShot={selectedShot} stage="image" />
-        </div>
-      </div>
-    ) : nav === 'Conti' ? (
-      // Storyboard = 샷(설계 — 표) + 룩(그림) 한 화면: 위 룩 막대 / 왼쪽 컷 표 / 오른쪽 고른 컷 크게·시트 / 아래 버전·타임라인 (멀티샷 묶기는 Images)
-      <div className={`grid min-h-0 flex-1 gap-2 p-3 pt-0 ${sequence && selectedShot ? 'grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)_minmax(0,0.55fr)]'}`}>
+    nav === 'Conti' ? (
+      // Storyboard = 스토리보드 + 이미지 한 화면: 위 기본 종류·룩 막대 / 왼쪽 묶기·영상 모델·컷 표(컷마다 종류) / 오른쪽 고른 컷 크게·시트 / 아래 버전·타임라인
+      <div className={`grid min-h-0 flex-1 gap-2 p-3 pt-0 ${sequence && selectedShot && selKind === 'board' ? 'grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)_minmax(0,0.55fr)]'}`}>
         <div className="flex min-w-0 flex-col gap-1.5">
           {project && <LookSettings variant="compact" />}
           {sequence && <ReviewPanel area="shots" seq={sequence.seq} ep={sequence.ep} />}
         </div>
         <div className={`grid min-h-0 gap-3 ${sequence ? 'grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'grid-cols-1'}`}>
-          {sequence && <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />}
+          {sequence && (
+            <div className="flex min-h-0 min-w-0 flex-col gap-2">
+              {selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
+              <VideoModelBar sequence={sequence} shotNo={selectedShot} />
+              <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
+            </div>
+          )}
           <div className="flex min-h-0 flex-col gap-1.5">
             <div className="flex shrink-0 items-center gap-1 text-[11.5px]" data-testid="conti-tabs">
               {(
@@ -286,6 +284,8 @@ function Shell() {
               ) : (
                 <SheetPreview scene={scene!} selectedShot={selectedShot} onSelect={selectShot} />
               )
+            ) : selKind === 'image' ? (
+              <ShotPreview sequence={sequence} selectedShot={selectedShot} stage="image" />
             ) : (
               <ShotDetail scene={scene!} sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
             )}
@@ -303,7 +303,7 @@ function Shell() {
             }}
           />
         )}
-        {sequence && selectedShot && <VersionsBar sequence={sequence} selectedShot={selectedShot} />}
+        {sequence && selectedShot && selKind === 'board' && <VersionsBar sequence={sequence} selectedShot={selectedShot} />}
         <Timeline scene={scene!} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={sequence ? changeDuration : undefined} playing={playing} onPlayPause={playPause} />
       </div>
     ) : nav === 'Video' && sequence ? (

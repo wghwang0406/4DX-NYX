@@ -84,9 +84,10 @@ function createWindow(): BrowserWindow {
     if (process.env.CONTI_VIEW) query.view = process.env.CONTI_VIEW // 캡처용: 에셋 이미지 크게 보기 (@태그:뷰)
     if (process.env.CONTI_E2E_ASSET_SEQS || process.env.CONTI_E2E_REVIEW) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_LOOK) Object.assign(query, { nav: 'Sources' })
-    if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Images' })
+    if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Conti' })
     if (process.env.CONTI_E2E_R6) Object.assign(query, { nav: 'Assets' })
-    if (process.env.CONTI_E2E_SHOTEDIT) Object.assign(query, { nav: 'Conti' })
+    if (process.env.CONTI_E2E_SHOTEDIT || process.env.CONTI_E2E_MERGE) Object.assign(query, { nav: 'Conti' })
+    if (process.env.CONTI_E2E_ASSETCLICK) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_ASSET_EDIT) Object.assign(query, { nav: 'Assets' }) // 에셋 화면 (카드는 접힌 채로 시작)
     if (process.env.CONTI_VIDEO_UI) query.video = '1'
     if (process.env.CONTI_SETTINGS) query.settings = process.env.CONTI_SETTINGS
@@ -261,6 +262,95 @@ function createWindow(): BrowserWindow {
           await until(`(document.querySelector('[data-testid=name-text]')?.textContent ?? '') === '해수(형사)'`, 4000)
           r.name = await text('[data-testid=name-text]')
           await snap('asset_saved')
+        } catch (e) {
+          r.error = String((e as Error).stack ?? e)
+        }
+        await writeFile(out, JSON.stringify(r, null, 2))
+        app.quit()
+      }, 2500)
+    })
+  } else if (process.env.CONTI_E2E_MERGE) {
+    // Storyboard = 스토리보드 + 이미지: 메뉴에 Images 없음, 컷 종류 바꾸기 → 고른 컷 크게가 이미지로, [고른 종류대로 만들기] → 카드 두 장(스케치·이미지), 한글 묘사 → 영문 Action
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-merge.json'
+        const shots = process.env.CONTI_E2E_SHOTDIR
+        const js = (c: string) => win.webContents.executeJavaScript(c)
+        const wait = (ms: number) => new Promise((res) => setTimeout(res, ms))
+        const until = async (cond: string, ms: number) => {
+          for (let t = 0; t < ms; t += 200) {
+            if (await js(cond)) return true
+            await wait(200)
+          }
+          return false
+        }
+        const snap = async (name: string) => shots && writeFile(join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG())
+        const pick = (sel: string, v: string) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+        const { readFile } = await import('node:fs/promises')
+        const shot = async (no: string) => (JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/episodes/EP01/sequences/S41.json'), 'utf8')).shots as Array<Record<string, unknown> & { no: string }>).find((x) => x.no === no)!
+        const r: Record<string, unknown> = {}
+        try {
+          await js(`[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
+          await until(`!!document.querySelector('[data-shot-row="0040"]')`, 6000)
+          r.nav = await js(`[...document.querySelectorAll('nav button')].map(b => b.title).filter(Boolean)`)
+          r.lookBar = await js(`document.querySelector('[data-testid=look-bar]')?.textContent.slice(0, 80)`)
+          r.picked = await pick('[data-shot-row="0040"] [data-testid=row-kind]', 'image')
+          await wait(800)
+          await pick('[data-shot-row="0010"] [data-testid=row-kind]', 'board')
+          await wait(800)
+          r.frame = [(await shot('0040')).frame, (await shot('0010')).frame]
+          await js(`document.querySelector('[data-shot-row="0040"]').click()`)
+          await until(`document.querySelector('[data-testid=shot-preview]')?.dataset.stage === 'image'`, 4000)
+          r.preview = await js(`document.querySelector('[data-testid=shot-preview]')?.dataset.stage ?? 'detail'`)
+          r.videoBar = await js(`!!document.querySelector('[data-testid=video-model-bar]')`)
+          await snap('merge-image-row')
+          r.makeLabel = await js(`document.querySelector('[data-testid=make-by-kind]')?.textContent`)
+          await js(`document.querySelector('[data-testid=make-by-kind]').click()`)
+          await until(`[...document.querySelectorAll('div')].filter(d => d.children.length === 0 && /장 생성$/.test(d.textContent)).length >= 2`, 15000)
+          r.cards = await js(`[...document.querySelectorAll('div')].filter(d => d.children.length === 0 && /장 생성$/.test(d.textContent)).map(d => d.textContent)`)
+          r.action0040 = ((await shot('0040')).promptSlots as Record<string, string> | undefined)?.actionStateEn
+          await snap('merge-cards')
+        } catch (e) {
+          r.error = String((e as Error).stack ?? e)
+        }
+        await writeFile(out, JSON.stringify(r, null, 2))
+        app.quit()
+      }, 2500)
+    })
+  } else if (process.env.CONTI_E2E_ASSETCLICK) {
+    // 에셋 카드 글자 눌러 고치기 (실제 프로젝트 사본) — 편집칸이 열리는지, 저장되는지
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-assetclick.json'
+        const js = (c: string) => win.webContents.executeJavaScript(c)
+        const wait = (ms: number) => new Promise((res) => setTimeout(res, ms))
+        const r: Record<string, unknown> = {}
+        try {
+          for (let i = 0; i < 40 && !(await js(`!!document.querySelector('[data-seq-tab]')`)); i++) await wait(250)
+          await js(`document.querySelector('[data-seq-tab="S41"]')?.click()`)
+          await wait(600)
+          const A = '[data-asset="@해수"]'
+          await js(`document.querySelector('${A} button').click()`)
+          await wait(800)
+          r.fields = await js(`[...document.querySelectorAll('${A} [data-testid^=text-]')].map(e => e.dataset.testid + ':' + e.dataset.lang)`)
+          r.editBtn = await js(`!!document.querySelector('${A} [data-testid=edit-anchorEn]')`)
+          await js(`document.querySelector('${A} [data-testid=edit-anchorEn]')?.click()`)
+          await wait(400)
+          r.editorOpen = await js(`!!document.querySelector('${A} textarea')`)
+          r.active = await js(`document.activeElement?.tagName + ':' + (document.activeElement?.dataset?.testid ?? '')`)
+          // 한글 고쳐 저장 → AI 가 영문을 다시 씀
+          const t0 = Date.now()
+          await js(`(() => { const el = document.querySelector('${A} textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, el.value + ' 왼쪽 눈썹에 작은 흉터가 있다.'); el.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('${A} [data-testid=inline-descriptionKo-save]').click(); return true })()`)
+          for (let i = 0; i < 240; i++) {
+            const st = await js(`document.querySelector('${A} [data-testid=asset-detail]')?.textContent ?? ''`)
+            if (/바뀐 점|맞췄습니다|영문에서|실패|못했|에러|Error|로그인/.test(st)) break
+            await wait(500)
+          }
+          r.ms = Date.now() - t0
+          r.detail = await js(`document.querySelector('${A} [data-testid=asset-detail]')?.textContent.slice(0, 400)`)
+          const { readFile } = await import('node:fs/promises')
+          const a = (JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/episodes/EP01/assets.json'), 'utf8')).assets as Array<Record<string, string>>).find((x) => x.tag === '@해수')!
+          r.saved = { ko: a.descriptionKo, en: a.anchorEn }
         } catch (e) {
           r.error = String((e as Error).stack ?? e)
         }
@@ -595,7 +685,7 @@ function createWindow(): BrowserWindow {
           await wait(600)
           r.afterChip = (await proj()).look.style
           // Images — 룩 그대로 최종으로
-          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Images')?.click()`)
+          await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard')?.click()`)
           await until(`!!document.querySelector('[data-testid=promote-look]')`, 4000)
           r.promoteLabel = await js(`document.querySelector('[data-testid=promote-look]').textContent`)
           await click('[data-testid=promote-look]')
@@ -749,7 +839,7 @@ function createWindow(): BrowserWindow {
         const scrub = (from: number, to: number) =>
           js(`(() => { const el = document.querySelector('[data-testid=timeline-ruler]'); const b = el.getBoundingClientRect(); const ev = (t, f) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: b.left + b.width * f, clientY: b.top + 5, button: 0, pointerId: 7 })); ev('pointerdown', ${from}); ev('pointermove', (${from} + ${to}) / 2); ev('pointermove', ${to}); ev('pointerup', ${to}); return true })()`)
         try {
-          for (const nav of ['Conti', 'Images']) {
+          for (const nav of ['Conti']) {
             await js(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === '${nav}')?.click()`)
             await wait(700)
             const s0 = await state()

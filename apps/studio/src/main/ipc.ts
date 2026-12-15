@@ -190,7 +190,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
       look.customKo = patch.customKo.trim()
       look.customEn = look.customKo ? await requireHost().styleToEn(look.customKo) : ''
     }
-    const defaults = { ...cur.defaults, contiStyle: look.mode === 'look' ? ('cinematic' as const) : ('sketch' as const) }
+    // 스토리보드는 언제나 흑백 스케치 — 룩 스타일은 이미지에 쓴다
+    const defaults = { ...cur.defaults, contiStyle: 'sketch' as const }
     if (patch.aspect && /^\d+:\d+$/.test(patch.aspect)) defaults.aspect = patch.aspect
     return s.updateProject({ look, defaults })
   })
@@ -210,6 +211,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
     const slots: Record<string, string> = { ...(shot.promptSlots ?? {}) }
     const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
     let visual = false
+    if ('frame' in patch) next.frame = patch.frame === 'board' || patch.frame === 'image' ? patch.frame : undefined
     for (const k of ['sizeCode', 'angle', 'cameraMove', 'fovDeg', 'durationSec', 'characters', 'location', 'props', 'actionKo', 'dialogue'] as const) {
       if (!(k in patch)) continue
       const v = (patch as Record<string, unknown>)[k]

@@ -62,7 +62,7 @@ export default function ShotPreview({ sequence, selectedShot, stage }: Props) {
     <section className="flex min-h-0 flex-1 flex-col rounded-lg border border-line bg-panel" data-testid="shot-preview" data-stage={stage}>
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3 text-[12.5px]">
         <span className="flex items-center gap-2 font-medium">
-          <span className="font-mono text-accent">{shot.no}</span> {stage === 'image' ? '이미지' : '콘티'}
+          <span className="font-mono text-accent">{shot.no}</span> {stage === 'image' ? '이미지' : '스토리보드'}
           <span className={`text-[11px] font-normal ${st.status === 'stale' || st.status === 'failed' ? 'text-warn' : 'text-muted'}`}>{STATUS_LABEL[st.status] ?? st.status}</span>
         </span>
         <span className="flex items-center gap-1.5">
@@ -82,7 +82,7 @@ export default function ShotPreview({ sequence, selectedShot, stage }: Props) {
             <button
               data-testid="shot-image-generate"
               onClick={() => void spend('image_generate')}
-              title={hasConti ? '이 컷의 콘티·룩을 구도 가이드로 최종 이미지 생성 (승인 카드)' : '콘티 없이 샷 정보(사이즈·앵글·행동)와 에셋 시트로 바로 최종 이미지 생성 (승인 카드)'}
+              title={hasConti ? '이 컷의 스토리보드를 구도 가이드로 이미지 생성 (승인 카드)' : '샷 정보(사이즈·앵글·행동)와 에셋 시트로 바로 이미지 생성 (승인 카드)'}
               className="flex items-center gap-1 rounded-md bg-accent px-2 py-0.5 text-[11.5px] font-medium text-white hover:brightness-110 disabled:opacity-40"
             >
               <Sparkles size={12} /> {versions.length ? '이미지 다시 생성' : '이 컷 이미지 생성'}
@@ -100,12 +100,12 @@ export default function ShotPreview({ sequence, selectedShot, stage }: Props) {
         ) : stage === 'image' ? (
           // 이미지 탭엔 콘티 그림을 보여 주지 않는다 — 영상용 최종 이미지 자리
           <div className="px-6 text-center text-[12px] leading-relaxed text-white/60" data-testid="image-empty">
-            아직 영상용 이미지가 없습니다
+            아직 이미지가 없습니다
             <br />
             <span className="text-white/40">
               {hasConti
-                ? '[이 컷 이미지 생성] — 이 컷의 콘티·룩을 구도 가이드로 만듭니다'
-                : '[이 컷 이미지 생성] — 콘티 없이 샷 정보(사이즈·앵글·행동)와 에셋 시트로 바로 만듭니다. 구도를 먼저 잡고 싶으면 Storyboard 에서 콘티·룩을 그리세요'}
+                ? '[이 컷 이미지 생성] — 이 컷의 스토리보드를 구도 가이드로 그립니다'
+                : "[이 컷 이미지 생성] — 샷 정보(사이즈·앵글·행동)와 에셋 시트로 바로 그립니다. 구도를 먼저 잡고 싶으면 표의 '종류'를 스토리보드로 바꿔 스케치부터"}
             </span>
           </div>
         ) : (

@@ -131,6 +131,8 @@ export const Shot = z.object({
     })
     .default({ conti: { status: 'none' }, image: { status: 'none' }, video: { status: 'none' } }),
   deleted: z.boolean().optional(),
+  /** 이 컷을 무엇으로 뽑나 — board = 스토리보드(흑백 스케치), image = 이미지(룩 스타일 완성). 없으면 프로젝트 기본(look.mode) */
+  frame: z.enum(['board', 'image']).optional(),
   /** 영상 설정 (영상 단위의 첫 컷에만) — video.ts */
   videoPlan: VideoPlan.optional(),
 })

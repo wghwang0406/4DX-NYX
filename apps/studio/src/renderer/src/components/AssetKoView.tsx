@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Undo2 } from 'lucide-react'
+import { Pencil, Undo2 } from 'lucide-react'
 import { KO_PAIRS, koState, type Asset, type KoPair, type KoPairEn } from '@conti/domain'
 import type { KoChange } from '../../../shared/ipc'
 
 const errText = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')
 const same = (a?: string, b?: string) => (a ?? '').trim() === (b ?? '').trim()
 
-/** 그 자리에서 고치는 textarea — ⌘Enter·바깥 클릭 = 반영, Esc = 취소 */
+/** 그 자리에서 고치는 textarea — [저장]·⌘Enter·바깥 클릭 = 반영, [취소]·Esc = 취소 */
 function InlineEdit({ value, mono, testid, onCommit, onCancel }: { value: string; mono?: boolean; testid: string; onCommit: (v: string) => void; onCancel: () => void }) {
   const [v, setV] = useState(value)
   const ref = useRef<HTMLTextAreaElement>(null)
@@ -22,6 +22,7 @@ function InlineEdit({ value, mono, testid, onCommit, onCancel }: { value: string
     ref.current?.setSelectionRange(v.length, v.length)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   return (
+    <div>
     <textarea
       ref={ref}
       data-testid={testid}
@@ -38,6 +39,25 @@ function InlineEdit({ value, mono, testid, onCommit, onCancel }: { value: string
       }}
       className={`w-full resize-none overflow-hidden rounded border border-accent bg-bg px-1.5 py-1 leading-relaxed text-ink outline-none ${mono ? 'font-mono text-[10.5px]' : 'text-[11.5px]'}`}
     />
+      {/* mousedown 을 막아 textarea 가 먼저 blur 되지 않게 — 버튼이 저장/취소를 정한다 */}
+      <div className="mt-1 flex items-center gap-1.5 text-[10.5px]">
+        <button data-testid={`${testid}-save`} onMouseDown={(e) => e.preventDefault()} onClick={() => ref.current?.blur()} className="rounded bg-accent px-2 py-0.5 font-medium text-white hover:brightness-110">
+          저장
+        </button>
+        <button
+          data-testid={`${testid}-cancel`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            cancelled.current = true
+            ref.current?.blur()
+          }}
+          className="rounded border border-line px-2 py-0.5 text-muted hover:text-ink"
+        >
+          취소
+        </button>
+        <span className="text-muted">⌘Enter 저장 · Esc 취소</span>
+      </div>
+    </div>
   )
 }
 
@@ -148,6 +168,7 @@ export default function AssetKoView({
       ) : (
         <div data-testid="name-text" onClick={() => setEditing('name')} className="-mx-1 cursor-text rounded px-1 text-[12.5px] hover:bg-panel-2/60" title="눌러서 고치기">
           {asset.nameKo}
+          <Pencil size={10} className="ml-1.5 inline text-muted" />
         </div>
       )}
 
@@ -173,6 +194,17 @@ export default function AssetKoView({
                   {p.label}
                   {translating && (st === 'unknown' || st === 'koNewer') && <span className="text-muted/70">· 한글·영문 맞추는 중…</span>}
                 </span>
+                <span className="flex items-center gap-1">
+                {!b && !isEditing && (
+                  <button
+                    data-testid={`edit-${p.en}`}
+                    onClick={() => setEditing(`${p.en}:${l}`)}
+                    className="flex items-center gap-0.5 rounded border border-line px-1 text-[9.5px] text-muted hover:border-accent/60 hover:text-ink"
+                    title={l === 'ko' ? '한글을 고치면 AI 가 생성용 영문을 다시 씁니다' : '영문(생성용)을 직접 고칩니다'}
+                  >
+                    <Pencil size={9} /> 수정
+                  </button>
+                )}
                 {asset[p.en] && (
                   <button
                     data-testid={`lang-${p.en}`}
@@ -186,6 +218,7 @@ export default function AssetKoView({
                     {l === 'ko' ? 'KR' : 'EN'}
                   </button>
                 )}
+                </span>
               </dt>
               {isEditing ? (
                 <InlineEdit

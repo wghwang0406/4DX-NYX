@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
-import { Images, RefreshCw, Brush } from 'lucide-react'
-import type { Sequence, Shot, ShotSize } from '@conti/domain'
+import { Images, Brush } from 'lucide-react'
+import { frameKind, stageOf, type FrameKind, type Sequence, type Shot, type ShotSize } from '@conti/domain'
 import { useProject } from '../state/project'
 import { GROUP_COLORS } from './Timeline'
 import ShotEditor from './ShotEditor'
@@ -23,21 +23,23 @@ interface Props {
   /** 샷 번호(0010…) — 시트 미리보기·타임라인·채팅 컨텍스트와 같은 키 */
   selectedShot: string | null
   onSelect: (no: string) => void
-  /** 단계 탭: 콘티 / 콘티 기반 이미지 */
-  stage?: 'conti' | 'image'
-  onStageChange?: (s: 'conti' | 'image') => void
 }
 
-/** 샷 분해 단계의 표 보기(B안). 셀을 고치면 바로 저장되고 shotlist md 가 다시 생성된다. */
-export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'conti', onStageChange }: Props) {
+const KIND_LABEL: Record<FrameKind, string> = { board: '스토리보드', image: '이미지' }
+
+/**
+ * Storyboard 의 샷 표 — 컷마다 무엇으로 뽑을지(스토리보드 = 흑백 스케치 / 이미지 = 룩 스타일 완성)를 고르고,
+ * 그 종류대로 만든다. 스토리보드가 있는 컷을 이미지로 바꾸면 그 구도를 따라 그린다. 셀을 고치면 바로 저장된다.
+ */
+export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
   const { project } = useProject()
-  // 그림 칸 이름 — 앞단에서 룩을 골랐으면 '룩', 아니면 '콘티'
-  const pic = project?.look.mode === 'look' ? '룩' : '콘티'
   const [editing, setEditing] = useState<{ id: string; field: 'actionKo' } | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const shots = sequence.shots.filter((s) => !s.deleted)
-  const needs = shots.filter((s) => ['none', 'prompt_ready', 'stale', 'failed'].includes(s.stages.conti.status))
-  const style = project?.defaults.contiStyle ?? 'sketch'
+  const kindOf = (s: Shot) => frameKind(s, project)
+  const statusOf = (s: Shot) => s.stages[stageOf(kindOf(s))].status
+  const needs = shots.filter((s) => ['none', 'prompt_ready', 'stale', 'failed'].includes(statusOf(s)))
+  const style = 'sketch' as const // 스토리보드는 흑백 스케치
   // 영상 입력: 현재 버전이 원본 프레임인 컷 → 콘티 그림체로 다시 그리기
   const frames = shots.filter((s) => {
     const all = s.panels.flatMap((p) => p.versions.conti)
@@ -47,26 +49,26 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
 
   const groupOf = (id: string) => sequence.groups.findIndex((g) => g.shotIds.includes(id))
 
-  async function requestImages(nos: string[]) {
+  /** 종류대로 — 스토리보드 컷은 스케치, 이미지 컷은 최종 이미지 (승인 카드가 종류별로 하나씩) */
+  async function requestByKind(nos: string[]) {
     setErr(null)
+    const list = shots.filter((s) => nos.includes(s.no))
+    const boards = list.filter((s) => kindOf(s) === 'board').map((s) => s.no)
+    const images = list.filter((s) => kindOf(s) === 'image').map((s) => s.no)
     try {
-      await window.conti.agent.requestSpend('image_generate', { seq: sequence.seq, shots: nos })
+      if (boards.length) await window.conti.agent.requestSpend('conti_generate', { seq: sequence.seq, shots: boards, style })
+      if (images.length) await window.conti.agent.requestSpend('image_generate', { seq: sequence.seq, shots: images })
     } catch (e) {
       setErr((e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, ''))
     }
+  }
+
+  async function setKind(s: Shot, k: FrameKind | '') {
+    await window.conti.api.sequence.editShot(sequence.seq, s.id, { frame: k || null })
   }
 
   async function patch(shot: Shot, p: Partial<Shot>) {
     await window.conti.api.sequence.updateShot(sequence.seq, shot.id, p)
-  }
-
-  async function request(nos: string[]) {
-    setErr(null)
-    try {
-      await window.conti.agent.requestSpend('conti_generate', { seq: sequence.seq, shots: nos, style })
-    } catch (e) {
-      setErr((e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, ''))
-    }
   }
 
   return (
@@ -77,52 +79,27 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
             샷 목록 <span className="ml-1 text-muted">{shots.length}개</span>
             <span className="ml-2 text-[11px] text-muted">{sequence.breakdown.status === 'accepted' ? '분해 확정' : sequence.breakdown.status === 'draft' ? '초안' : '분해 전'}</span>
           </span>
-          {onStageChange && (
-            <span className="ml-2 flex rounded-md border border-line p-0.5 text-[11.5px] font-normal" data-testid="stage-tabs">
-              {(
-                [
-                  ['conti', '콘티'],
-                  ['image', '이미지'],
-                ] as const
-              ).map(([k, label]) => (
-                <button key={k} data-stage={k} onClick={() => onStageChange(k)} className={`rounded px-2.5 py-0.5 ${stage === k ? 'bg-accent-soft text-ink' : 'text-muted hover:text-ink'}`}>
-                  {label}
-                </button>
-              ))}
-            </span>
-          )}
         </span>
         <span className="flex items-center gap-1.5">
           {err && <span className="text-[11px] text-red-300">{err}</span>}
-          {stage === 'image' ? null : (
-          <>
           {frames.length > 0 && (
             <button
               onClick={() => void window.conti.agent.requestSpend('panel_restyle', { seq: sequence.seq, shotNos: frames.map((s) => s.no) }).catch((e: Error) => setErr(e.message))}
               className="flex items-center gap-1 rounded-md border border-line px-2 py-1 text-[11.5px] hover:bg-panel-2"
-              title="원본 프레임 컷을 구도 그대로 콘티 그림체로 (승인 카드에서 1장만 먼저 가능)"
+              title="원본 프레임 컷을 구도 그대로 스케치로 (승인 카드에서 1장만 먼저 가능)"
             >
               <Brush size={12} /> 다시 그리기 ({frames.length})
             </button>
           )}
           <button
+            data-testid="make-by-kind"
             disabled={!needs.length}
-            onClick={() => void request(needs.map((s) => s.no))}
-            className="flex items-center gap-1 rounded-md border border-line px-2 py-1 text-[11.5px] hover:bg-panel-2 disabled:opacity-40"
-            title="아직 없거나 재생성 필요한 컷만 (승인 카드)"
-          >
-            <RefreshCw size={12} /> 필요한 컷만 {needs.length ? `(${needs.length})` : ''}
-          </button>
-          <button
-            disabled={!shots.length}
-            onClick={() => void request(shots.map((s) => s.no))}
+            onClick={() => void requestByKind(needs.map((s) => s.no))}
             className="flex items-center gap-1 rounded-md bg-accent px-2 py-1 text-[11.5px] font-medium text-white hover:brightness-110 disabled:opacity-40"
-            title={`이 씬 전체 ${pic} 생성 (승인 카드에서 1장만 먼저 가능)`}
+            title="아직 없거나 재생성 필요한 컷을 고른 종류대로 — 스토리보드 컷은 스케치, 이미지 컷은 최종 이미지 (승인 카드, 1장만 먼저 가능)"
           >
-            <Images size={12} /> {pic} 생성
+            <Images size={12} /> 고른 종류대로 만들기 {needs.length ? `(${needs.length})` : ''}
           </button>
-          </>
-          )}
         </span>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
@@ -131,16 +108,17 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
             <tr className="text-left">
               <th className="w-14 px-3 py-1.5">#</th>
               <th className="w-20 px-2 py-1.5">샷사이즈</th>
-              <th className="w-24 px-2 py-1.5">인물</th>
-              <th className="w-20 px-2 py-1.5">장소</th>
-              <th className="w-20 px-2 py-1.5">소품</th>
+              <th className="w-20 px-2 py-1.5">인물</th>
+              <th className="w-16 px-2 py-1.5">장소</th>
+              <th className="w-16 px-2 py-1.5">소품</th>
               <th className="px-2 py-1.5">묘사</th>
-              <th className="w-16 px-2 py-1.5 text-center">{stage === 'image' ? '이미지' : pic}</th>
+              <th className="w-[92px] px-1 py-1.5">종류 · 그림</th>
             </tr>
           </thead>
           <tbody>
             {shots.map((s) => {
-              const stageStatus = s.stages[stage].status
+              const kind = kindOf(s)
+              const stageStatus = statusOf(s)
               const st = STATUS[stageStatus] ?? STATUS.none
               const open = selectedShot === s.no
               return (
@@ -203,21 +181,37 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
                       </span>
                     )}
                   </td>
-                  <td className="px-2 py-1.5 text-center" title={st.label}>
+                  <td className="px-1 py-1.5">
+                    <span className="flex items-center gap-1">
+                    <select
+                      data-testid="row-kind"
+                      value={s.frame ?? ''}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => void setKind(s, e.target.value as FrameKind | '')}
+                      className={`w-[62px] rounded border px-0.5 py-0.5 text-[10.5px] outline-none ${kind === 'image' ? 'border-accent/60 bg-accent/10 text-ink' : 'border-line bg-bg text-muted'} ${s.frame ? 'font-semibold' : ''}`}
+                      title={`이 컷을 무엇으로 뽑을지 — 비워 두면 위 막대의 기본 종류(${KIND_LABEL[frameKind({}, project)]})`}
+                    >
+                      <option value="">{frameKind({}, project) === 'image' ? '이미지' : '보드'}</option>
+                      <option value="board">보드</option>
+                      <option value="image">이미지</option>
+                    </select>
+                  <span className="text-center" title={`${KIND_LABEL[kind]} — ${st.label}`}>
                     <span className="inline-flex items-center gap-1">
                       {st.icon}
                       {(stageStatus === 'stale' || stageStatus === 'failed') && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation()
-                            void (stage === 'image' ? requestImages([s.no]) : request([s.no]))
+                            void requestByKind([s.no])
                           }}
                           className="rounded border border-line px-1 text-[10px] text-muted hover:text-ink"
                           title="이 컷만 재생성"
                         >
-                          재생성
+                          ↻
                         </button>
                       )}
+                    </span>
+                  </span>
                     </span>
                   </td>
                 </tr>

@@ -8,7 +8,7 @@ export const DEFAULT_CINEMATIC_STYLE = 'Clean 3D CG animated film look, soft sub
 
 /** 앞단에서 고른 룩 (project.look.style) → 스타일 문장. 브랜드·작품명 없이 묘사형으로 */
 export const LOOK_STYLE_EN: Record<'live' | 'anime' | '3d', string> = {
-  live: 'Photorealistic live-action film still, natural skin and fabric texture, motivated practical lighting, true-to-life color, shallow cinematic depth.',
+  live: 'Real photograph, a frame from a live-action feature film shot on a digital cinema camera: real actors with natural skin pores and imperfections, real worn fabric and weathered materials, subtle film grain, motivated practical lighting, true-to-life muted color, shallow depth of field.',
   anime: 'Hand-drawn 2D anime frame, clean confident line art, cel-shaded flat color with soft gradient shadows, painted background, cinematic composition.',
   '3d': DEFAULT_CINEMATIC_STYLE,
 }

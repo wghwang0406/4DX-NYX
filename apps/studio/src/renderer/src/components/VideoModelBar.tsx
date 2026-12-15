@@ -4,7 +4,7 @@ import { VIDEO_MODELS, videoUnits, type Sequence, type VideoModel } from '@conti
 import { useProject } from '../state/project'
 
 /**
- * Images 화면 — 이 이미지들로 만들 영상의 모델 (프로젝트 영상 모델 하나). 자동 = 규칙(Kling 3.0 기본, 키프레임 3장+·레퍼런스·21:9 면 Seedance 2.0).
+ * Storyboard 화면 — 이 이미지들로 만들 영상의 모델 (프로젝트 영상 모델 하나). 자동 = 규칙(Kling 3.0 기본, 키프레임 3장+·레퍼런스·21:9 면 Seedance 2.0).
  * 고른 컷의 영상만 Video 에서 따로 정해 두었으면 그걸 알려 주고 [기본으로] 되돌릴 수 있다.
  */
 export default function VideoModelBar({ sequence, shotNo }: { sequence: Sequence; shotNo: string | null }) {
