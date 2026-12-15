@@ -41,7 +41,7 @@ export function pixelSize(aspect: string, res: string): string {
 export function lookSummary(p: Project): string {
   const style = STYLES.find((s) => s.v === p.look.style)?.label ?? ''
   const aspect = ASPECTS.find((a) => a.v === p.defaults.aspect)?.label ?? p.defaults.aspect
-  return `기본 ${p.look.mode === 'look' ? '이미지' : '스토리보드'} · 룩 ${p.look.style === 'custom' ? p.look.customKo || '직접 입력' : style} · ${aspect} · ${p.look.resolution.toUpperCase()}`
+  return `시작 ${p.look.mode === 'look' ? '이미지' : '스토리보드'} · 룩 ${p.look.style === 'custom' ? p.look.customKo || '직접 입력' : style} · ${aspect} · ${p.look.resolution.toUpperCase()}`
 }
 
 const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-[12px] ${on ? 'border-accent bg-accent/15 text-ink' : 'border-line text-muted hover:text-ink'}`
@@ -94,15 +94,8 @@ export default function LookSettings({ variant = 'full', withModel }: { variant?
   if (variant === 'compact')
     return (
       <div data-testid="look-bar" className="flex flex-wrap items-center gap-1.5 text-[12px]">
-        <span className="text-[11px] text-muted" title="컷마다 표의 '종류'에서 바꿀 수 있습니다">기본 종류</span>
-        {MODES.map((m) => (
-          <button key={m.v} data-look-mode={m.v} title={m.hint} disabled={busy} onClick={() => void set({ mode: m.v, confirmed: true })} className={chip(p.look.mode === m.v)}>
-            {m.label}
-          </button>
-        ))}
         {(
           <>
-            <span className="mx-1 h-4 w-px bg-line" />
             <span className="text-[11px] text-muted" title="이미지 컷이 이 스타일로 그려집니다 (스토리보드는 언제나 흑백 스케치)">룩</span>
             {STYLES.map((s) => (
               <button key={s.v} data-look-style={s.v} disabled={busy} onClick={() => void set({ style: s.v, confirmed: true })} className={chip(p.look.style === s.v)}>
@@ -167,7 +160,7 @@ export default function LookSettings({ variant = 'full', withModel }: { variant?
             ))}
             <span className="text-[11.5px] text-muted">{pixelSize(p.defaults.aspect, p.look.resolution)} · 4K 는 장당 크레딧이 더 듭니다</span>
           </div>
-          <span className="text-muted">기본 종류</span>
+          <span className="text-muted">시작 탭</span>
           <div className="flex flex-wrap items-center gap-1.5">
             {MODES.map((m) => (
               <button key={m.v} data-look-mode={m.v} disabled={busy} onClick={() => void set({ mode: m.v })} className={chip(p.look.mode === m.v)}>
@@ -175,7 +168,7 @@ export default function LookSettings({ variant = 'full', withModel }: { variant?
               </button>
             ))}
             <span className="text-[11.5px] text-muted">
-              {MODES.find((m) => m.v === p.look.mode)?.hint}. 컷마다 Storyboard 표의 '종류'에서 따로 바꿀 수 있습니다. 스토리보드가 있는 컷을 이미지로 바꾸면 그 구도를 따라 그립니다
+              {MODES.find((m) => m.v === p.look.mode)?.hint}. Storyboard / Image 화면을 열면 이 탭부터 보입니다 — 화면 위 [스토리보드 | 이미지] 로 언제든 오갑니다. 이미지는 스케치가 있으면 그 구도를 따라 그립니다
             </span>
           </div>
           <span className="text-muted">룩 스타일</span>

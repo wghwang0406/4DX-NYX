@@ -1,7 +1,6 @@
 import { Fragment, useState } from 'react'
-import { Images, Brush } from 'lucide-react'
-import { frameKind, stageOf, type FrameKind, type Sequence, type Shot, type ShotSize } from '@conti/domain'
-import { useProject } from '../state/project'
+import { Images, Brush, Clapperboard } from 'lucide-react'
+import type { FrameKind, Sequence, Shot, ShotSize } from '@conti/domain'
 import { GROUP_COLORS } from './Timeline'
 import ShotEditor from './ShotEditor'
 
@@ -23,29 +22,27 @@ interface Props {
   /** 샷 번호(0010…) — 시트 미리보기·타임라인·채팅 컨텍스트와 같은 키 */
   selectedShot: string | null
   onSelect: (no: string) => void
+  /** 화면 안 탭 — 스토리보드(흑백 스케치) / 이미지(룩 스타일 완성). 같은 컷들, 그림·생성만 다르다 */
+  tab: FrameKind
 }
 
-const KIND_LABEL: Record<FrameKind, string> = { board: '스토리보드', image: '이미지' }
-
 /**
- * Storyboard / Image 샷 표 — 모든 컷. 컷마다 '종류'(보드 = 흑백 스케치 / 이미지 = 룩 스타일 완성)를 고르면 오른쪽 그림이 그 종류로 바뀐다.
- * 바꿔도 이전 그림은 지워지지 않는다(보드 스케치·이미지 버전은 따로 쌓이고, 이미지는 보드 구도를 따라 그린다).
- * '영상' 칸 — 체크한 컷만 Video 로 간다. 셀을 고치면 바로 저장된다.
+ * Storyboard / Image 샷 표 — 두 탭 모두 모든 컷. 탭이 정하는 것: 그림 칸 상태, [스토리보드 전체 생성] / [이미지 전체 생성].
+ * 이미지 탭엔 '영상' 칸 — 체크한 컷만 Video 로 간다(전체 선택 가능). 이미지는 스케치가 있으면 그 구도를 따라 그린다. 셀을 고치면 바로 저장된다.
  */
-export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
-  const { project } = useProject()
+export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Props) {
   const [editing, setEditing] = useState<{ id: string; field: 'actionKo' } | null>(null)
   // 고른 컷을 한 번 더 누르면 펼친 칸을 닫는다 (다른 컷을 고르면 다시 펼침)
   const [folded, setFolded] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const kindOf = (s: Shot) => frameKind(s, project)
+  const isImage = tab === 'image'
   const shots = sequence.shots.filter((s) => !s.deleted)
   const sent = shots.filter((s) => s.toVideo).length
-  const statusOf = (s: Shot) => s.stages[stageOf(kindOf(s))].status
+  const statusOf = (s: Shot) => s.stages[isImage ? 'image' : 'conti'].status
   const needs = shots.filter((s) => ['none', 'prompt_ready', 'stale', 'failed'].includes(statusOf(s)))
   const style = 'sketch' as const // 스토리보드는 흑백 스케치
   // 영상 입력: 현재 버전이 원본 프레임인 컷 → 콘티 그림체로 다시 그리기
-  const frames = shots.filter((s) => {
+  const frames = (isImage ? [] : shots).filter((s) => {
     const all = s.panels.flatMap((p) => p.versions.conti)
     const cur = all.find((v) => v.id === s.stages.conti.currentVersionId)
     return cur?.source === 'video_frame'
@@ -53,34 +50,16 @@ export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
 
   const groupOf = (id: string) => sequence.groups.findIndex((g) => g.shotIds.includes(id))
 
-  /** 종류대로 — 스토리보드 컷은 스케치, 이미지 컷은 최종 이미지 (승인 카드가 종류별로 하나씩) */
-  async function requestByKind(nos: string[]) {
+  /** 이 탭의 그림 생성 — 스토리보드 = 스케치(conti), 이미지 = 최종 이미지 (승인 카드) */
+  async function generate(nos: string[]) {
     setErr(null)
-    const list = shots.filter((s) => nos.includes(s.no))
-    const boards = list.filter((s) => kindOf(s) === 'board').map((s) => s.no)
-    const images = list.filter((s) => kindOf(s) === 'image').map((s) => s.no)
     try {
-      if (boards.length) await window.conti.agent.requestSpend('conti_generate', { seq: sequence.seq, shots: boards, style })
-      if (images.length) await window.conti.agent.requestSpend('image_generate', { seq: sequence.seq, shots: images })
+      if (isImage) await window.conti.agent.requestSpend('image_generate', { seq: sequence.seq, shots: nos })
+      else await window.conti.agent.requestSpend('conti_generate', { seq: sequence.seq, shots: nos, style })
     } catch (e) {
       setErr((e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, ''))
     }
   }
-
-  async function setKind(s: Shot, k: FrameKind | '') {
-    await window.conti.api.sequence.editShot(sequence.seq, s.id, { frame: k || null })
-  }
-
-  // 버튼 이름: 필요한 컷이 모두 이미지면 '이미지 전체 생성', 모두 보드면 '스토리보드 전체 생성', 섞이면 둘 다 센다
-  const needBoards = needs.filter((s) => kindOf(s) === 'board').length
-  const needImages = needs.length - needBoards
-  const needLabel = !needs.length
-    ? '전체 생성'
-    : !needBoards
-      ? `이미지 전체 생성 (${needImages})`
-      : !needImages
-        ? `스토리보드 전체 생성 (${needBoards})`
-        : `전체 생성 (보드 ${needBoards} · 이미지 ${needImages})`
 
   async function sendToVideo(list: Shot[], on: boolean) {
     setErr(null)
@@ -115,14 +94,25 @@ export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
               <Brush size={12} /> 다시 그리기 ({frames.length})
             </button>
           )}
+          {isImage && (
+            <button
+              data-testid="video-all-btn"
+              disabled={!shots.length}
+              onClick={() => void sendToVideo(shots, sent !== shots.length)}
+              className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11.5px] disabled:opacity-40 ${sent ? 'border-accent/60 text-ink' : 'border-line text-muted hover:text-ink'}`}
+              title="모든 컷을 영상으로 보내기 / 모두 빼기 — 체크한 컷만 Video 에 나옵니다"
+            >
+              <Clapperboard size={12} /> {sent === shots.length && shots.length ? '영상 전체 해제' : '영상 전체 선택'} <span className="text-muted">({sent}/{shots.length})</span>
+            </button>
+          )}
           <button
             data-testid="make-by-kind"
             disabled={!needs.length}
-            onClick={() => void requestByKind(needs.map((s) => s.no))}
+            onClick={() => void generate(needs.map((s) => s.no))}
             className="flex items-center gap-1 rounded-md bg-accent px-2 py-1 text-[11.5px] font-medium text-white hover:brightness-110 disabled:opacity-40"
-            title="아직 없거나 재생성이 필요한 컷 전체를 컷마다 정한 종류대로 (보드 = 스케치, 이미지 = 완성 이미지). 승인 카드에서 1장만 먼저 가능"
+            title={`아직 없거나 재생성이 필요한 컷 전체의 ${isImage ? '이미지 (스케치가 있으면 그 구도대로)' : '스토리보드 스케치'} — 승인 카드에서 1장만 먼저 가능`}
           >
-            <Images size={12} /> {needLabel}
+            <Images size={12} /> {isImage ? '이미지' : '스토리보드'} 전체 생성 {needs.length ? `(${needs.length})` : ''}
           </button>
         </span>
       </div>
@@ -135,10 +125,8 @@ export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
               <th className="w-20 px-2 py-1.5">인물</th>
               <th className="w-16 px-2 py-1.5">장소</th>
               <th className="px-2 py-1.5">묘사</th>
-              <th className="w-[100px] px-1 py-1.5" title="보드 = 흑백 스케치 / 이미지 = 룩 스타일 완성. 바꿔도 이전 그림은 기록으로 남습니다">
-                종류
-              </th>
-              {(
+              <th className="w-12 px-1 py-1.5 text-center">{isImage ? '이미지' : '보드'}</th>
+              {isImage && (
                 <th className="w-12 px-1 py-1.5 text-center" title="체크한 컷만 Video 로 넘어갑니다">
                   <label className="flex cursor-pointer flex-col items-center gap-0.5 text-[10.5px]">
                     영상
@@ -158,7 +146,6 @@ export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
           </thead>
           <tbody>
             {shots.map((s) => {
-              const kind = kindOf(s)
               const stageStatus = statusOf(s)
               const st = STATUS[stageStatus] ?? STATUS.none
               const sel = selectedShot === s.no
@@ -233,28 +220,15 @@ export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
                       </span>
                     )}
                   </td>
-                  <td className="px-1 py-1.5">
-                    <span className="flex items-center gap-1">
-                    <select
-                      data-testid="row-kind"
-                      value={s.frame ?? ''}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => void setKind(s, e.target.value as FrameKind | '')}
-                      className={`w-[62px] rounded border px-0.5 py-0.5 text-[10.5px] outline-none ${kind === 'image' ? 'border-accent/60 bg-accent/10 text-ink' : 'border-line bg-bg text-muted'} ${s.frame ? 'font-semibold' : ''}`}
-                      title={`이 컷을 무엇으로 뽑을지 — 비워 두면 위 막대의 기본 종류(${KIND_LABEL[frameKind({}, project)]})`}
-                    >
-                      <option value="">{frameKind({}, project) === 'image' ? '이미지' : '보드'}</option>
-                      <option value="board">보드</option>
-                      <option value="image">이미지</option>
-                    </select>
-                  <span className="text-center" title={`${KIND_LABEL[kind]} — ${st.label}`}>
+                  <td className="px-1 py-1.5 text-center">
+                  <span title={st.label}>
                     {stageStatus === 'stale' || stageStatus === 'failed' ? (
                       // 재생성 필요·실패 = 표시 자체가 버튼 (누르면 이 컷만 다시)
                       <button
                         data-testid="row-regen"
                         onClick={(e) => {
                           e.stopPropagation()
-                          void requestByKind([s.no])
+                          void generate([s.no])
                         }}
                         className="rounded px-0.5 hover:bg-panel-2"
                         title={`${st.label} — 눌러서 이 컷만 다시 생성`}
@@ -265,9 +239,8 @@ export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
                       st.icon
                     )}
                   </span>
-                    </span>
                   </td>
-                  {(
+                  {isImage && (
                     <td className="px-1 py-1.5 text-center" onClick={(e) => e.stopPropagation()}>
                       <input data-testid="row-video" type="checkbox" checked={!!s.toVideo} onChange={(e) => void sendToVideo([s], e.target.checked)} title="이 컷을 영상으로 보내기 (Video 에 나옴)" />
                     </td>
@@ -275,7 +248,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
                 </tr>
                 {open && (
                   <tr className="bg-accent-soft/40" data-testid="shot-detail-row">
-                    <td colSpan={7} className="px-3 pb-3 pt-1">
+                    <td colSpan={isImage ? 7 : 6} className="px-3 pb-3 pt-1">
                       <ShotEditor shot={s} sequence={sequence} />
                     </td>
                   </tr>
@@ -285,7 +258,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect }: Props) {
             })}
             {!shots.length && (
               <tr>
-                <td colSpan={7} className="px-3 py-6 text-center text-[12px] text-muted" data-testid="table-empty">
+                <td colSpan={isImage ? 7 : 6} className="px-3 py-6 text-center text-[12px] text-muted" data-testid="table-empty">
                   샷이 없습니다 — Sources 에서 시나리오를 가져와 샷 분해를 먼저 하세요
                 </td>
               </tr>

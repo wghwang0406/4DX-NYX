@@ -297,29 +297,41 @@ function createWindow(): BrowserWindow {
           await js(`[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
           await until(`!!document.querySelector('[data-shot-row="0040"]')`, 6000)
           r.nav = await js(`[...document.querySelectorAll('nav button')].map(b => b.title).filter(Boolean)`)
+          r.tabs = await js(`[...document.querySelectorAll('[data-picture-tab]')].map(b => b.textContent + (b.className.includes('bg-accent') ? '*' : ''))`)
           r.imageRows = (await rows()).length
-          // 0010 = 보드 스케치 + 이미지 둘 다 있는 컷 → Image 에서 보드 기록이 보임
+          r.imageMake = await js(`document.querySelector('[data-testid=make-by-kind]')?.textContent`)
+          r.kindColumn = await js(`!!document.querySelector('[data-testid=row-kind]')`)
+          r.timelineOnImage = await js(`document.querySelectorAll('button[data-shot]').length`)
+          // 0010 = 스케치 + 이미지 둘 다 있는 컷 → 이미지 탭에서 보드 기록이 보임
           await js(`document.querySelector('[data-shot-row="0010"]').click()`)
           await wait(600)
           r.boardHistoryOnImage = await js(`document.querySelectorAll('[data-testid=kind-history-conti] button').length`)
-          await snap('split-image')
+          await snap('tab-image')
           // 이미지 모델 기본값
           r.modelPicked = await pick('[data-testid=image-model-default]', 'nano')
           await wait(600)
           r.imageModel = JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/project.json'), 'utf8')).defaults.imageModel
-          // 0010 → 보드 : Image 에서 빠지고 Storyboard 로
-          await pick('[data-shot-row="0010"] [data-testid=row-kind]', 'board')
-          await wait(800)
-          r.frame0010 = (await shot('0010')).frame
-          r.stillListed = await js(`!!document.querySelector('[data-shot-row="0010"]')`)
-          await js(`document.querySelector('[data-shot-row="0010"]').click()`)
-          await wait(600)
-          r.boardView = await js(`!!document.querySelector('[data-testid=shot-detail]')`)
-          r.imageHistoryOnBoard = await js(`document.querySelectorAll('[data-testid=kind-history-image] button').length`)
-          // 영상으로 보내기: 0020, 0030
+          // 영상 전체 선택 → 전체 해제 → 0020, 0030 만
+          await js(`document.querySelector('[data-testid=video-all-btn]').click()`)
+          await wait(2500)
+          r.allSent = ((await seqJson()).shots as Array<{ toVideo?: boolean; deleted?: boolean }>).filter((x) => !x.deleted && x.toVideo).length
+          await js(`document.querySelector('[data-testid=video-all-btn]').click()`)
+          await wait(2500)
+          r.noneSent = ((await seqJson()).shots as Array<{ toVideo?: boolean; deleted?: boolean }>).filter((x) => !x.deleted && x.toVideo).length
           for (const no of ['0020', '0030']) await js(`document.querySelector('[data-shot-row="${no}"] [data-testid=row-video]').click()`)
           await wait(800)
           r.toVideo = [(await shot('0020')).toVideo, (await shot('0030')).toVideo, (await shot('0040')).toVideo ?? false]
+          // 스토리보드 탭: 같은 컷들, 스케치, 시트·타임라인
+          await js(`document.querySelector('[data-picture-tab=board]').click()`)
+          await wait(700)
+          r.boardRows = (await rows()).length
+          r.boardMake = await js(`document.querySelector('[data-testid=make-by-kind]')?.textContent`)
+          r.boardView = await js(`!!document.querySelector('[data-testid=shot-detail]') && !!document.querySelector('[data-conti-tab=sheet]')`)
+          r.timelineOnBoard = await js(`document.querySelectorAll('button[data-shot]').length`)
+          r.videoColOnBoard = await js(`!!document.querySelector('[data-testid=row-video]')`)
+          await snap('tab-board')
+          await js(`document.querySelector('[data-picture-tab=image]').click()`)
+          await wait(700)
           // 0020 부터 끝 컷 입력 → 0040 까지
           await js(`document.querySelector('[data-shot-row="0020"]').click()`)
           await until(`!!document.querySelector('[data-testid=group-to]')`, 3000)

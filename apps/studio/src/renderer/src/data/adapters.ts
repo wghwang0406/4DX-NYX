@@ -1,4 +1,4 @@
-import { estimateShotDuration, frameKind, stageOf, type Project, type Sequence } from '@conti/domain'
+import { estimateShotDuration, type Sequence } from '@conti/domain'
 import type { Scene, Shot, DialogueLine, CameraBlock } from './sampleScene'
 
 const DEFAULT_SHOT_SEC = 2.5
@@ -35,11 +35,8 @@ const REVIEW_LABEL: Record<string, string> = {
 
 /** 도메인 Sequence → 타임라인 뷰 모델. 타임코드가 없으면(텍스트 입력) 길이를 추정해 이어 붙인다. */
 /** stage 'video' = 영상 타임라인: 최종 이미지가 있으면 그것, 없으면 콘티·룩 */
-/**
- * stage 'conti' = Storyboard 화면: 컷마다 고른 종류(스토리보드 → 콘티 단계 / 이미지 → 이미지 단계)를 보여 준다 (project 로 기본 종류).
- * 'video' = 최종 이미지 > 스토리보드.
- */
-export function sequenceToScene(seq: Sequence, projectTitle: string, view: 'conti' | 'image' | 'video' = 'conti', project?: Pick<Project, 'look'> | null): Scene {
+/** view 'conti' = 스토리보드 스케치 / 'image' = 이미지 / 'video' = 영상으로 보낸 컷 (최종 이미지 > 스케치) */
+export function sequenceToScene(seq: Sequence, projectTitle: string, view: 'conti' | 'image' | 'video' = 'conti'): Scene {
   let t = 0
   let estimated = false
   const shots: Shot[] = []
@@ -63,7 +60,7 @@ export function sequenceToScene(seq: Sequence, projectTitle: string, view: 'cont
     }
     t = tOut
     const caption = s.dialogue[0]?.text || s.actionKo || ''
-    const stage = view === 'conti' ? stageOf(frameKind(s, project)) : view
+    const stage = view
     shots.push({
       id: s.id,
       no: s.no,

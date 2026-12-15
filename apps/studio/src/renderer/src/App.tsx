@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Maximize2 } from 'lucide-react'
-import { assetSeqs, frameKind } from '@conti/domain'
+import { assetSeqs } from '@conti/domain'
 import Sidebar from './components/Sidebar'
 import Header from './components/Header'
 import Player from './components/Player'
@@ -70,9 +70,19 @@ function Shell() {
   const [showDiag, setShowDiag] = useState(() => new URLSearchParams(window.location.search).get('nav') === '설정')
 
   const demo = !root
+  // Storyboard / Image 화면 안 탭 — 처음엔 프로젝트의 시작 탭(look.mode: conti = 스토리보드, look = 이미지)
+  const [pictureTab, setPictureTab] = useState<'board' | 'image'>('board')
+  const startTab = project?.look.mode === 'look' ? 'image' : 'board'
+  const tabInitFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (project && root && tabInitFor.current !== root) {
+      tabInitFor.current = root
+      setPictureTab(startTab)
+    }
+  }, [project, root, startTab])
   const scenes: Scene[] = useMemo(
-    () => (demo ? demoScenes : sequences.map((s) => sequenceToScene(s, project?.title ?? '', 'conti', project))),
-    [demo, sequences, project],
+    () => (demo ? demoScenes : sequences.map((s) => sequenceToScene(s, project?.title ?? '', pictureTab === 'image' ? 'image' : 'conti'))),
+    [demo, sequences, project, pictureTab],
   )
   const activeSeq = demo ? demoScenes[0].seq : seq
   // 왼쪽 목록의 씬 › 어셋 (N) — 에피소드별 에셋을 불러 두고 바뀔 때마다 다시 센다 (나오는 씬 = usedIn ∪ 샷 태그)
@@ -244,31 +254,45 @@ function Shell() {
 
   // 고른 컷의 종류 — 스토리보드면 스케치 크게·버전 막대, 이미지면 최종 이미지 크게
   const selShot = sequence?.shots.find((x) => x.no === selectedShot)
-  const selKind = selShot ? frameKind(selShot, project) : 'board'
-  const showVersions = !!(sequence && selectedShot && selKind === 'board')
-  // 기본 종류가 이미지면 타임라인은 Video 에서만 (이미지 화면엔 필요 없다)
-  const showTimeline = !sequence || project?.look.mode !== 'look'
+  const selKind = pictureTab
+  const showVersions = !!(sequence && selShot && pictureTab === 'board')
+  // 이미지 탭엔 타임라인이 없다 (Video 에 있음)
+  const showTimeline = !sequence || pictureTab === 'board'
 
   if (!root && !demoMode()) return <StartScreen />
 
   const workArea =
     nav === 'Conti' ? (
-      // Storyboard / Image = 한 화면: 위 기본 종류·룩·엔진(+모델) / 왼쪽 묶기·영상 모델·샷 표(컷마다 종류·영상으로) / 오른쪽 고른 컷 크게(종류대로)·시트 / 아래 버전·타임라인
+      // Storyboard / Image = 한 화면, 안에 [스토리보드 | 이미지] 탭 (같은 컷들, 그림만 다름): 위 탭·룩·엔진(+모델) / 왼쪽 묶기·영상 모델·샷 표(컷마다 종류·영상으로) / 오른쪽 고른 컷 크게(종류대로)·시트 / 아래 버전·타임라인
       <div
         className={`grid min-h-0 flex-1 gap-2 p-3 pt-0 ${
           showVersions ? (showTimeline ? 'grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)_auto]') : showTimeline ? 'grid-rows-[auto_minmax(0,1fr)_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)]'
         }`}
       >
         <div className="flex min-w-0 flex-col gap-1.5">
-          {project && <LookSettings variant="compact" withModel />}
+          <div className="flex flex-wrap items-center gap-3">
+            <div data-testid="picture-tabs" className="flex rounded-lg border border-line bg-panel p-0.5 text-[12.5px] font-medium">
+              {(
+                [
+                  ['board', '스토리보드'],
+                  ['image', '이미지'],
+                ] as const
+              ).map(([k, label]) => (
+                <button key={k} data-picture-tab={k} onClick={() => setPictureTab(k)} className={`rounded-md px-4 py-1 ${pictureTab === k ? 'bg-accent text-white' : 'text-muted hover:text-ink'}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="min-w-0 flex-1">{project && <LookSettings variant="compact" withModel />}</div>
+          </div>
           {sequence && <ReviewPanel area="shots" seq={sequence.seq} ep={sequence.ep} />}
         </div>
         <div className={`grid min-h-0 gap-3 ${sequence ? 'grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'grid-cols-1'}`}>
           {sequence && (
             <div className="flex min-h-0 min-w-0 flex-col gap-2">
-              {selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
-              <VideoModelBar sequence={sequence} shotNo={selectedShot} />
-              <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
+              {pictureTab === 'image' && selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
+              {pictureTab === 'image' && <VideoModelBar sequence={sequence} shotNo={selectedShot} />}
+              <ShotTable sequence={sequence} tab={pictureTab} selectedShot={selectedShot} onSelect={selectShot} />
             </div>
           )}
           <div className="flex min-h-0 flex-col gap-1.5">
