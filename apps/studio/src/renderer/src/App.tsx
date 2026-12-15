@@ -23,6 +23,7 @@ import NotifyBell from './components/NotifyBell'
 import LookSettings, { lookSummary } from './components/LookSettings'
 import ShotEditModal from './components/ShotEditModal'
 import GroupControls from './components/GroupControls'
+import VideoModelBar from './components/VideoModelBar'
 import ReviewPanel from './components/ReviewPanel'
 import Onboarding from './views/Onboarding'
 import type { UpdateInfo } from '../../shared/app-ipc'
@@ -243,6 +244,7 @@ function Shell() {
         <div className="grid min-h-0 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
           <div className="flex min-h-0 flex-col gap-2">
             {selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
+            <VideoModelBar sequence={sequence} shotNo={selectedShot} />
             <ShotTable sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} stage="image" />
           </div>
           <ShotPreview sequence={sequence} selectedShot={selectedShot} stage="image" />

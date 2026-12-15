@@ -38,7 +38,6 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
   const modelOptions = (Object.keys(VIDEO_MODELS) as VideoModel[]).map((m) => (
     <option key={m} value={m}>
       {VIDEO_MODELS[m].label}
-      {VIDEO_MODELS[m].multiShots ? ' · 멀티샷' : ''}
     </option>
   ))
   const [open, setOpen] = useState<string | null>(null)
@@ -199,7 +198,6 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                     ))}
                     <span className="text-[11px] text-muted">
                       {caps.label}: 이미지 {caps.maxImages}장까지 · 레퍼런스 {caps.refs ? '가능' : '없음'} · 최대 {caps.maxRes}
-                      {caps.multiShots ? ' · 멀티샷 지원' : ''}
                     </span>
                   </div>
                   <span className="pt-1 text-muted">길이</span>
@@ -258,6 +256,12 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                     rows={2}
                     className="rounded border border-line bg-bg px-2 py-1 outline-none focus:border-accent"
                   />
+                  {u.shots.length > 1 && (
+                    <>
+                      <span className="pt-1 text-muted">멀티샷</span>
+                      <span className="pt-1 text-[11.5px] text-muted">어느 모델이든 프롬프트에 컷 순서·시간을 나눠 써서 한 영상 안에서 컷이 바뀌게 만듭니다 (Kling = Custom Multi-Shot, Seedance 계열 = 타임코드).</span>
+                    </>
+                  )}
                   <span className="pt-1 text-muted">흐름</span>
                   <pre data-testid="video-flow" className="whitespace-pre-wrap rounded bg-bg/60 px-2 py-1.5 font-sans text-[11.5px] text-ink/80">
                     {flowPreview(u).join('\n')}

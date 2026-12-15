@@ -24,7 +24,7 @@ export type VideoPlan = z.infer<typeof VideoPlan>
 
 /**
  * Higgsfield 영상 모델 — agent-bundle/models.json caps 의 사본 (화면·규칙용). 고칠 땐 models.json 과 같이.
- * multiShots = 모델이 한 영상 안의 여러 컷(멀티샷)을 직접 지원
+ * multiShots = 모델에 멀티샷 전용 설정(multi_shots)이 있다 — 멀티샷 영상 자체는 모든 모델이 프롬프트로 만든다 (화면에는 표시하지 않음)
  */
 const WIDE = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
 export const VIDEO_MODELS: Record<VideoModel, { label: string; family: 'Kling' | 'Seedance' | 'Cinematic Studio'; aspects: string[]; maxImages: number; refs: boolean; maxRes: string; multiShots?: boolean; note?: string }> = {
@@ -32,8 +32,8 @@ export const VIDEO_MODELS: Record<VideoModel, { label: string; family: 'Kling' |
   seedance_2_0: { label: 'Seedance 2.0', family: 'Seedance', aspects: WIDE, maxImages: 9, refs: true, maxRes: '4k', note: '레퍼런스 9장까지, 4K' },
   seedance_2_5: { label: 'Seedance 2.5', family: 'Seedance', aspects: WIDE, maxImages: 30, refs: true, maxRes: '1080p', note: '레퍼런스 30장까지, 1080p 상한' },
   cinematic_studio_video_4_0: { label: 'Cinematic Studio Video 4.0', family: 'Cinematic Studio', aspects: WIDE, maxImages: 30, refs: true, maxRes: '1080p', note: 'Seedance 2.5 와 같은 엔진' },
-  cinematic_studio_video_3_5: { label: 'Cinematic Studio Video 3.5', family: 'Cinematic Studio', aspects: WIDE, maxImages: 9, refs: true, maxRes: '1080p', multiShots: true, note: '멀티샷 지원' },
-  cinematic_studio_3_0: { label: 'Cinematic Studio 3.0', family: 'Cinematic Studio', aspects: WIDE, maxImages: 15, refs: true, maxRes: '4k', multiShots: true, note: '멀티샷 지원, 4K' },
+  cinematic_studio_video_3_5: { label: 'Cinematic Studio Video 3.5', family: 'Cinematic Studio', aspects: WIDE, maxImages: 9, refs: true, maxRes: '1080p', multiShots: true, note: '1080p' },
+  cinematic_studio_3_0: { label: 'Cinematic Studio 3.0', family: 'Cinematic Studio', aspects: WIDE, maxImages: 15, refs: true, maxRes: '4k', multiShots: true, note: '4K' },
 }
 
 type ShotLike = Pick<Shot, 'id' | 'no' | 'deleted' | 'durationSec' | 'tc' | 'actionKo' | 'dialogue'> & {

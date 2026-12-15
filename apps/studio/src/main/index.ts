@@ -415,6 +415,22 @@ function createWindow(): BrowserWindow {
           r.controls = await js(`document.querySelector('[data-testid=group-controls]')?.textContent.slice(0, 120)`)
           r.stripes = await js(`[...document.querySelectorAll('[data-shot-row] td:first-child')].filter(td => td.style.boxShadow).length`)
           await snap('multi-shots')
+          // Images 에서 영상 모델: 이 묶음 = Seedance 2.5, 기본 = Kling 3.0
+          {
+            const pick = (sel: string, v: string) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+            r.imageBar = await js(`document.querySelector('[data-testid=video-model-bar]')?.textContent.slice(0, 80)`)
+            await pick('[data-testid=image-video-model]', 'seedance_2_5')
+            await wait(600)
+            await pick('[data-testid=image-video-default]', 'kling3_0')
+            await wait(700)
+            const sq2 = await s41()
+            const pj = JSON.parse(await readFile(join(root(), '.conti/project.json'), 'utf8'))
+            r.imageModels = { group: sq2.shots.find((x: { no: string }) => x.no === '0020')?.videoPlan?.model, def: pj.defaults.videoModel, options: await js(`[...document.querySelectorAll('[data-testid=image-video-model] option')].map(o => o.textContent)`) }
+            await snap('multi-images-model')
+            // 다음 단계(기본 모델 바꾸기)를 위해 기본은 되돌린다
+            await pick('[data-testid=image-video-default]', '')
+            await wait(500)
+          }
           const sq = await s41()
           r.groups = (sq.groups ?? []).map((g: { shotIds: string[]; image: string; video: string }) => ({ shots: g.shotIds.map((id: string) => sq.shots.find((x: { id: string; no: string }) => x.id === id)?.no), image: g.image, video: g.video }))
           // 가짜 CLI — 룩은 컷마다 3장, 그다음 최종 이미지는 묶음 격자 한 장
