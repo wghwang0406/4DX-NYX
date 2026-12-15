@@ -157,7 +157,7 @@ export default function Timeline({ scene, playhead, onSeek, selectedShot, onSele
   }
 
   return (
-    <section className="flex min-h-0 flex-col rounded-lg border border-line bg-panel">
+    <section className="flex min-h-0 flex-1 flex-col rounded-lg border border-line bg-panel">
       <div className="flex h-9 shrink-0 items-center justify-between px-3">
         <span className="flex items-center gap-2 text-[12.5px] font-medium">
           {onPlayPause && (

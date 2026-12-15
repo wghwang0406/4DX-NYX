@@ -294,6 +294,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
   ipcMain.handle('sequence:group', async (_e, seq: string, shotIds: string[], opts) => void (await requireStore().groupShots(seq, shotIds, opts ?? {})))
   ipcMain.handle('sequence:updateGroup', (_e, seq: string, groupId: string, patch) => requireStore().updateGroup(seq, groupId, patch))
   ipcMain.handle('sequence:ungroup', (_e, seq: string, groupId: string) => requireStore().ungroup(seq, groupId))
+  ipcMain.handle('sequence:setToVideo', async (_e, seq: string, shotIds: string[], on: boolean) => {
+    const s = requireStore()
+    const q = s.getSequence(seq)
+    if (!q) throw new Error('시퀀스가 없습니다')
+    const ids = new Set(shotIds)
+    await s.upsertSequence({ ...q, shots: q.shots.map((x) => (ids.has(x.id) ? { ...x, toVideo: on ? true : undefined } : x)) })
+  })
   ipcMain.handle('sequence:promoteLook', (_e, seq: string, shotNos: string[] | 'all', force?: boolean) => requireStore().promoteLookToImage(seq, shotNos, force))
   ipcMain.handle('sequence:setCurrentVersion', (_e, seq: string, shotId: string, versionId: string, stage: 'conti' | 'image' | 'video' = 'conti') => {
     const s = requireStore()

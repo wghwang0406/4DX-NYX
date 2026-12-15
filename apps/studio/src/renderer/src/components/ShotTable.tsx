@@ -78,7 +78,8 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
   async function sendToVideo(list: Shot[], on: boolean) {
     setErr(null)
     try {
-      for (const s of list) if (!!s.toVideo !== on) await window.conti.api.sequence.editShot(sequence.seq, s.id, { toVideo: on })
+      const ids = list.filter((s) => !!s.toVideo !== on).map((s) => s.id)
+      if (ids.length) await window.conti.api.sequence.setToVideo(sequence.seq, ids, on)
     } catch (e) {
       setErr((e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, ''))
     }

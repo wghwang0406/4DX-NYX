@@ -265,11 +265,7 @@ function Shell() {
   const workArea =
     nav === 'Conti' ? (
       // Storyboard / Image = 한 화면, 안에 [스토리보드 | 이미지] 탭 (같은 컷들, 그림만 다름): 위 탭·룩·엔진(+모델) / 왼쪽 묶기·영상 모델·샷 표(컷마다 종류·영상으로) / 오른쪽 고른 컷 크게(종류대로)·시트 / 아래 버전·타임라인
-      <div
-        className={`grid min-h-0 flex-1 gap-2 p-3 pt-0 ${
-          showVersions ? (showTimeline ? 'grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)_auto]') : showTimeline ? 'grid-rows-[auto_minmax(0,1fr)_minmax(0,0.55fr)]' : 'grid-rows-[auto_minmax(0,1fr)]'
-        }`}
-      >
+      <div className="flex min-h-0 flex-1 flex-col gap-2 p-3 pt-0">
         <div className="flex min-w-0 flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-3">
             <div data-testid="picture-tabs" className="flex rounded-lg border border-line bg-panel p-0.5 text-[12.5px] font-medium">
@@ -288,7 +284,10 @@ function Shell() {
           </div>
           {sequence && <ReviewPanel area="shots" seq={sequence.seq} ep={sequence.ep} />}
         </div>
-        <SplitPane storageKey="split.storyboard" initial={0.6} min={0.35} max={0.8}>
+        {/* 위아래 경계 = 작업 칸 / 타임라인 (스토리보드 탭), 좌우 경계 = 표 / 큰 그림 — 끌어서 크기, 끝까지 끌면 닫힘 */}
+        <SplitPane storageKey="split.timeline" dir="col" initial={0.68} min={0.35} max={0.85} labels={['작업', '타임라인']}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+        <SplitPane storageKey="split.storyboard" initial={0.6} min={0.3} max={0.8} labels={['샷 목록', '큰 그림']}>
           {sequence && (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
               {pictureTab === 'image' && selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
@@ -343,16 +342,24 @@ function Shell() {
           />
         )}
         {showVersions && sequence && selectedShot && <VersionsBar sequence={sequence} selectedShot={selectedShot} />}
-        {showTimeline && <Timeline scene={scene!} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={sequence ? changeDuration : undefined} playing={playing} onPlayPause={playPause} />}
+        </div>
+        {showTimeline && (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <Timeline scene={scene!} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={sequence ? changeDuration : undefined} playing={playing} onPlayPause={playPause} />
+          </div>
+        )}
+        </SplitPane>
       </div>
     ) : nav === 'Video' && sequence ? (
-      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_minmax(0,0.5fr)] gap-2 pb-3">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col pb-3">
+        <SplitPane storageKey="split.videoTimeline" dir="col" initial={0.66} min={0.35} max={0.85} labels={['영상', '타임라인']}>
         <VideoView sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
         {videoScene && (
-          <div className="flex min-h-0 min-w-0 flex-col px-3">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col px-3">
             <Timeline scene={videoScene} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={changeDuration} playing={playing} onPlayPause={playPause} />
           </div>
         )}
+        </SplitPane>
       </div>
     ) : (
       <ComingSoon nav={nav} />

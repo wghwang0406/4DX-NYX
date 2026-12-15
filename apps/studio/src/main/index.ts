@@ -86,7 +86,7 @@ function createWindow(): BrowserWindow {
     if (process.env.CONTI_E2E_LOOK) Object.assign(query, { nav: 'Sources' })
     if (process.env.CONTI_E2E_MULTI) Object.assign(query, { nav: 'Conti' })
     if (process.env.CONTI_E2E_R6) Object.assign(query, { nav: 'Assets' })
-    if (process.env.CONTI_E2E_SHOTEDIT || process.env.CONTI_E2E_MERGE) Object.assign(query, { nav: 'Conti' })
+    if (process.env.CONTI_E2E_SHOTEDIT || process.env.CONTI_E2E_MERGE || process.env.CONTI_E2E_WATCH) Object.assign(query, { nav: 'Conti' })
     if (process.env.CONTI_E2E_ASSETCLICK) Object.assign(query, { nav: 'Assets' })
     if (process.env.CONTI_E2E_ASSET_EDIT) Object.assign(query, { nav: 'Assets' }) // 에셋 화면 (카드는 접힌 채로 시작)
     if (process.env.CONTI_VIDEO_UI) query.video = '1'
@@ -269,6 +269,39 @@ function createWindow(): BrowserWindow {
         app.quit()
       }, 2500)
     })
+  } else if (process.env.CONTI_E2E_WATCH) {
+    // 이미지 탭을 가만히 두고 표가 저절로 펼쳐졌다 접혔다 하는지 본다 (200ms 마다 표 높이·펼친 칸·스크롤)
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-watch.json'
+        const js = (c: string) => win.webContents.executeJavaScript(c)
+        const wait = (ms: number) => new Promise((res) => setTimeout(res, ms))
+        const r: Record<string, unknown> = {}
+        try {
+          await js(`[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
+          await wait(1500)
+          await js(`document.querySelector('[data-picture-tab=image]')?.click()`)
+          const sample = () => js(`(() => { const t = document.querySelector('table'); const sec = t?.closest('section'); return [Math.round(sec?.getBoundingClientRect().height ?? 0), !!document.querySelector('[data-testid=shot-detail-row]'), document.querySelectorAll('[data-shot-row]').length, Math.round(document.querySelector('[data-testid=group-controls]')?.getBoundingClientRect().height ?? -1), Math.round(document.querySelector('[data-testid=shot-preview]')?.getBoundingClientRect().height ?? -1)].join('|') })()`)
+          const seq: string[] = []
+          for (let i = 0; i < 30; i++) {
+            seq.push(await sample())
+            await wait(200)
+          }
+          r.idle = seq
+          await js(`document.querySelector('[data-shot-row="0030"]').click()`)
+          const seq2: string[] = []
+          for (let i = 0; i < 20; i++) {
+            seq2.push(await sample())
+            await wait(150)
+          }
+          r.afterClick = seq2
+        } catch (e) {
+          r.error = String((e as Error).stack ?? e)
+        }
+        await writeFile(out, JSON.stringify(r, null, 1))
+        app.quit()
+      }, 2500)
+    })
   } else if (process.env.CONTI_E2E_MERGE) {
     // Storyboard / Image 한 화면: 종류를 바꾸면 그 컷 그림이 보드 ↔ 이미지로(기록은 남음), Image 의 '영상' 체크 → Video 에 그 컷만, 끝 컷 입력 묶기, 이미지 모델 기본값, Video 레퍼런스 직접 고르기
     win.webContents.once('did-finish-load', () => {
@@ -336,20 +369,44 @@ function createWindow(): BrowserWindow {
           await wait(900)
           r.imagesAfter = await imgCount()
           r.toImageNote = await js(`document.querySelector('[data-testid=to-image-note]')?.textContent ?? null`)
-          // 경계 끌기 — 실제 마우스로 왼쪽 200px
-          {
-            const b = await js(`(() => { const h = document.querySelector('[data-testid=split-handle]').getBoundingClientRect(); const p = document.querySelector('[data-testid=split-pane]').getBoundingClientRect(); return { x: Math.round(h.left + h.width / 2), y: Math.round(h.top + h.height / 2), w: p.width, left: h.left - p.left } })()`)
-            r.splitBefore = Math.round((b.left / b.w) * 100)
+          // 경계 끌기 — 실제 마우스로
+          const H = (dir: string) => `[data-testid=split-pane][data-dir=${dir}] > [data-testid=split-handle]`
+          const dragBy = async (sel: string, dx: number, dy: number) => {
+            const b = await js(`(() => { const h = document.querySelector('${sel}').getBoundingClientRect(); return { x: Math.round(h.left + h.width / 2), y: Math.round(h.top + h.height / 2) } })()`)
             win.webContents.sendInputEvent({ type: 'mouseDown', x: b.x, y: b.y, button: 'left', clickCount: 1 })
-            for (let k = 1; k <= 5; k++) {
-              win.webContents.sendInputEvent({ type: 'mouseMove', x: b.x - 40 * k, y: b.y, button: 'left' })
-              await wait(40)
+            for (let k = 1; k <= 8; k++) {
+              win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(b.x + (dx * k) / 8), y: Math.round(b.y + (dy * k) / 8), button: 'left' })
+              await wait(30)
             }
-            win.webContents.sendInputEvent({ type: 'mouseUp', x: b.x - 200, y: b.y, button: 'left', clickCount: 1 })
+            win.webContents.sendInputEvent({ type: 'mouseUp', x: b.x + dx, y: b.y + dy, button: 'left', clickCount: 1 })
             await wait(300)
-            r.splitAfter = await js(`(() => { const h = document.querySelector('[data-testid=split-handle]').getBoundingClientRect(); const p = document.querySelector('[data-testid=split-pane]').getBoundingClientRect(); return Math.round(((h.left - p.left) / p.width) * 100) })()`)
-            r.splitSaved = await js(`localStorage.getItem('split.storyboard')`)
           }
+          const clickAt = async (sel: string) => {
+            const b = await js(`(() => { const h = document.querySelector('${sel}').getBoundingClientRect(); return { x: Math.round(h.left + h.width / 2), y: Math.round(h.top + h.height / 2) } })()`)
+            win.webContents.sendInputEvent({ type: 'mouseDown', x: b.x, y: b.y, button: 'left', clickCount: 1 })
+            win.webContents.sendInputEvent({ type: 'mouseUp', x: b.x, y: b.y, button: 'left', clickCount: 1 })
+            await wait(300)
+          }
+          const rowRatio = () => js(`(() => { const p = document.querySelector('[data-testid=split-pane][data-dir=row]').getBoundingClientRect(); const h = document.querySelector('${H('row')}').getBoundingClientRect(); return Math.round(((h.left - p.left) / p.width) * 100) })()`)
+          r.splitBefore = await rowRatio()
+          await dragBy(H('row'), -200, 0)
+          r.splitAfter = await rowRatio()
+          r.splitSaved = await js(`localStorage.getItem('split.storyboard')`)
+          // 왼쪽 끝까지 → 표가 닫힘, 막대 누르면 다시 열림
+          await dragBy(H('row'), -2000, 0)
+          r.listClosed = await js(`document.querySelector('${H('row')}').dataset.closed ?? null`)
+          r.tableVisible = await js(`!!document.querySelector('table')?.offsetParent`)
+          await clickAt(H('row'))
+          r.listReopened = !(await js(`!!document.querySelector('${H('row')}').dataset.closed`))
+          // 타임라인: 아래 끝까지 → 닫힘, 다시 열기, 위로 끌어 키우기
+          const tl = () => js(`Math.round(document.querySelector('button[data-shot]')?.closest('section')?.getBoundingClientRect().height ?? 0)`)
+          r.timelineH0 = await tl()
+          await dragBy(H('col'), 0, -120)
+          r.timelineH1 = await tl()
+          await dragBy(H('col'), 0, 2000)
+          r.timelineClosed = await js(`document.querySelector('${H('col')}').dataset.closed ?? null`)
+          await clickAt(H('col'))
+          r.timelineReopened = !(await js(`!!document.querySelector('${H('col')}').dataset.closed`))
           await snap('tab-board-split')
           await js(`document.querySelector('[data-picture-tab=image]').click()`)
           await wait(700)

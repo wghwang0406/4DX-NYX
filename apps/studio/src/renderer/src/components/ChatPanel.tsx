@@ -146,7 +146,9 @@ export default function ChatPanel({ scene, selectedShot, demo }: Props) {
         </div>
       </div>
 
-      <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-3">
+      {/* 대화·승인 카드는 아래(입력칸 쪽)부터 쌓인다 — 새 것이 맨 아래, 자동으로 아래로 스크롤 */}
+      <div ref={listRef} data-testid="chat-list" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-3">
+        <div className="mt-auto flex flex-col gap-3 pt-3">
         {demo && (
           <>
             <Bubble m={{ id: 'd1', role: 'user', text: '컷 기준으로 콘티를 만들어줘.', at: 0 }} />
@@ -173,6 +175,7 @@ export default function ChatPanel({ scene, selectedShot, demo }: Props) {
           <SpendCard key={r.requestId} req={r} includeNeighbors={includeNeighbors} setIncludeNeighbors={setIncludeNeighbors} onDecide={(d, engine, model) => void api.spendDecide(r.requestId, d, includeNeighbors, engine, model).then(() => api.spendList().then(setSpends))} />
         ))}
         {error && <div className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-[12px] text-red-300">{error}</div>}
+        </div>
       </div>
 
       <div className="shrink-0 border-t border-line p-3">

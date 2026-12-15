@@ -90,6 +90,8 @@ export interface Api {
     videoEstimate(seq: string): Promise<{ units: Array<{ id: string; credits?: number; error?: string }>; total: number; balance?: number }>
     /** 룩(콘티) 그림을 그대로 최종 이미지로 (같은 파일, 크레딧 0). 바꾼 샷 번호 */
     promoteLook(seq: string, shotNos: string[] | 'all', force?: boolean): Promise<string[]>
+    /** 영상으로 보내기 — 여러 컷을 한 번에 저장 (전체 선택이 컷마다 다시 그려지지 않게) */
+    setToVideo(seq: string, shotIds: string[], on: boolean): Promise<void>
     /** 패널 주석(화살표·프레임·메모) 교체 — 크레딧 0, 재생성 표시 없음 */
     setAnnotations(seq: string, shotId: string, panelIndex: number, annotations: Annotation[]): Promise<Sequence>
   }
