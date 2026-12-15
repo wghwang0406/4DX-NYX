@@ -155,14 +155,13 @@ export default function AssetsView() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 pt-0">
-      <section className="flex items-center justify-between rounded-lg border border-line bg-panel p-4">
-        <div>
+      {/* 설명은 버튼 줄과 따로 한 줄 — 씬마다 버튼 글자 길이가 달라도 글이 같은 모양으로 */}
+      <section className="flex flex-col gap-1.5 rounded-lg border border-line bg-panel p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-[14px] font-semibold">
             에셋 — {ep}
             {scoped ? ` · ${scoped}` : ''}
           </div>
-          <div className="text-[12px] text-muted">시나리오에서 등장체·배경·소품을 뽑아 사전을 만들고, 승인하면 시트·뷰 이미지를 생성합니다. 콘티는 이 시트를 레퍼런스로 그립니다.</div>
-        </div>
         <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
           <EngineSwitch compact />
           <button
@@ -194,6 +193,8 @@ export default function AssetsView() {
             <Play size={14} /> {running ? '추출 중…' : 'AI로 에셋 추출'}
           </button>
         </div>
+        </div>
+        <div className="text-[12px] text-muted">시나리오에서 등장체·배경·소품을 뽑아 사전을 만들고, 승인하면 시트·뷰 이미지를 생성합니다. 스토리보드·이미지는 이 시트를 레퍼런스로 그립니다.</div>
       </section>
       {epSeqs.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5" data-testid="asset-seq-tabs">

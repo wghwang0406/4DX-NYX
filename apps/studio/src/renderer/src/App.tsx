@@ -23,6 +23,7 @@ import NotifyBell from './components/NotifyBell'
 import LookSettings, { lookSummary } from './components/LookSettings'
 import ShotEditModal from './components/ShotEditModal'
 import GroupControls from './components/GroupControls'
+import SplitPane from './components/SplitPane'
 import VideoModelBar from './components/VideoModelBar'
 import ReviewPanel from './components/ReviewPanel'
 import Onboarding from './views/Onboarding'
@@ -287,15 +288,15 @@ function Shell() {
           </div>
           {sequence && <ReviewPanel area="shots" seq={sequence.seq} ep={sequence.ep} />}
         </div>
-        <div className={`grid min-h-0 gap-3 ${sequence ? 'grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'grid-cols-1'}`}>
+        <SplitPane storageKey="split.storyboard" initial={0.6} min={0.35} max={0.8}>
           {sequence && (
-            <div className="flex min-h-0 min-w-0 flex-col gap-2">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
               {pictureTab === 'image' && selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
               {pictureTab === 'image' && <VideoModelBar sequence={sequence} shotNo={selectedShot} />}
               <ShotTable sequence={sequence} tab={pictureTab} selectedShot={selectedShot} onSelect={selectShot} />
             </div>
           )}
-          <div className="flex min-h-0 flex-col gap-1.5">
+          <div className="flex min-h-0 flex-1 flex-col gap-1.5">
             <div className="flex shrink-0 items-center gap-1 text-[11.5px]" data-testid="conti-tabs">
               {(
                 [
@@ -328,7 +329,7 @@ function Shell() {
               <ShotDetail scene={scene!} sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
             )}
           </div>
-        </div>
+        </SplitPane>
         {editShot && sequence && scene && (
           <ShotEditModal
             scene={scene}

@@ -329,8 +329,31 @@ function createWindow(): BrowserWindow {
           r.boardView = await js(`!!document.querySelector('[data-testid=shot-detail]') && !!document.querySelector('[data-conti-tab=sheet]')`)
           r.timelineOnBoard = await js(`document.querySelectorAll('button[data-shot]').length`)
           r.videoColOnBoard = await js(`!!document.querySelector('[data-testid=row-video]')`)
-          await snap('tab-board')
+          // 보드 → 이미지로 보내기 (0010: 이미지 v1·v2 가 있음 → v3 로 쌓임, 지워지지 않음)
+          const imgCount = async () => ((await shot('0010')).panels as Array<{ versions: { image: unknown[] } }>)[0].versions.image.length
+          r.imagesBefore = await imgCount()
+          await js(`document.querySelector('[data-shot-row="0010"] [data-testid=row-to-image]').click()`)
+          await wait(900)
+          r.imagesAfter = await imgCount()
+          r.toImageNote = await js(`document.querySelector('[data-testid=to-image-note]')?.textContent ?? null`)
+          // 경계 끌기 — 실제 마우스로 왼쪽 200px
+          {
+            const b = await js(`(() => { const h = document.querySelector('[data-testid=split-handle]').getBoundingClientRect(); const p = document.querySelector('[data-testid=split-pane]').getBoundingClientRect(); return { x: Math.round(h.left + h.width / 2), y: Math.round(h.top + h.height / 2), w: p.width, left: h.left - p.left } })()`)
+            r.splitBefore = Math.round((b.left / b.w) * 100)
+            win.webContents.sendInputEvent({ type: 'mouseDown', x: b.x, y: b.y, button: 'left', clickCount: 1 })
+            for (let k = 1; k <= 5; k++) {
+              win.webContents.sendInputEvent({ type: 'mouseMove', x: b.x - 40 * k, y: b.y, button: 'left' })
+              await wait(40)
+            }
+            win.webContents.sendInputEvent({ type: 'mouseUp', x: b.x - 200, y: b.y, button: 'left', clickCount: 1 })
+            await wait(300)
+            r.splitAfter = await js(`(() => { const h = document.querySelector('[data-testid=split-handle]').getBoundingClientRect(); const p = document.querySelector('[data-testid=split-pane]').getBoundingClientRect(); return Math.round(((h.left - p.left) / p.width) * 100) })()`)
+            r.splitSaved = await js(`localStorage.getItem('split.storyboard')`)
+          }
+          await snap('tab-board-split')
           await js(`document.querySelector('[data-picture-tab=image]').click()`)
+          await wait(700)
+          r.boardHistoryOnImageAfter = await js(`!!document.querySelector('[data-testid=kind-history-conti]')`)
           await wait(700)
           // 0020 부터 끝 컷 입력 → 0040 까지
           await js(`document.querySelector('[data-shot-row="0020"]').click()`)

@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react'
-import { Images, Brush, Clapperboard } from 'lucide-react'
+import { Images, Brush, Clapperboard, ArrowRight } from 'lucide-react'
 import type { FrameKind, Sequence, Shot, ShotSize } from '@conti/domain'
 import { GROUP_COLORS } from './Timeline'
 import ShotEditor from './ShotEditor'
@@ -61,6 +61,20 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
     }
   }
 
+  // 스토리보드 → 이미지로 보내기 (크레딧 0): 지금 보드 그림을 이미지 버전으로 하나 더 쌓는다 — 기존 이미지는 지워지지 않고 기록으로
+  const boardFile = (s: Shot) => s.panels.some((p) => p.versions.conti.length > 0)
+  const withBoard = shots.filter(boardFile)
+  const [sentNote, setSentNote] = useState<string | null>(null)
+  async function boardToImage(list: Shot[]) {
+    setErr(null)
+    try {
+      const done = await window.conti.api.sequence.promoteLook(sequence.seq, list.map((s) => s.no), true)
+      setSentNote(done.length ? `${done.length}컷을 이미지로 보냈습니다 — [이미지] 탭에서 보입니다 (이전 이미지는 버전 기록에 남음)` : '보낼 보드 그림이 없습니다')
+    } catch (e) {
+      setErr((e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, ''))
+    }
+  }
+
   async function sendToVideo(list: Shot[], on: boolean) {
     setErr(null)
     try {
@@ -76,14 +90,14 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
 
   return (
     <section className="flex min-h-0 flex-1 flex-col rounded-lg border border-line bg-panel">
-      <div className="flex h-9 shrink-0 items-center justify-between px-3 text-[12.5px] font-medium">
-        <span className="flex items-center gap-2">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-1 text-[12.5px] font-medium">
+        <span className="flex items-center gap-2 whitespace-nowrap">
           <span>
             샷 목록 <span className="ml-1 text-muted">{shots.length}개</span>
             <span className="ml-2 text-[11px] text-muted">{sequence.breakdown.status === 'accepted' ? '분해 확정' : sequence.breakdown.status === 'draft' ? '초안' : '분해 전'}</span>
           </span>
         </span>
-        <span className="flex items-center gap-1.5">
+        <span className="flex flex-wrap items-center justify-end gap-1.5 whitespace-nowrap">
           {err && <span className="text-[11px] text-red-300">{err}</span>}
           {frames.length > 0 && (
             <button
@@ -92,6 +106,19 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
               title="원본 프레임 컷을 구도 그대로 스케치로 (승인 카드에서 1장만 먼저 가능)"
             >
               <Brush size={12} /> 다시 그리기 ({frames.length})
+            </button>
+          )}
+          {!isImage && (
+            <button
+              data-testid="board-all-to-image"
+              disabled={!withBoard.length}
+              onClick={() => {
+                if (window.confirm(`보드 그림이 있는 ${withBoard.length}컷을 모두 이미지로 보낼까요? (크레딧 0 — 이미 있는 이미지는 지워지지 않고 버전 기록에 남습니다)`)) void boardToImage(withBoard)
+              }}
+              className="flex items-center gap-1 rounded-md border border-line px-2 py-1 text-[11.5px] text-muted hover:text-ink disabled:opacity-40"
+              title="보드 그림을 그대로 이미지로 (크레딧 0)"
+            >
+              <ArrowRight size={12} /> 보드 전체 이미지로 ({withBoard.length})
             </button>
           )}
           {isImage && (
@@ -116,8 +143,18 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
           </button>
         </span>
       </div>
+      {sentNote && (
+        <div data-testid="to-image-note" className="flex items-center justify-between gap-2 border-t border-line/60 px-3 py-1 text-[11px] text-accent">
+          <span className="truncate" title={sentNote}>
+            {sentNote}
+          </span>
+          <button onClick={() => setSentNote(null)} className="shrink-0 text-muted hover:text-ink">
+            닫기
+          </button>
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full table-fixed text-[12px]">
+        <table className="w-full min-w-[560px] table-fixed text-[12px]">
           <thead className="sticky top-0 bg-panel text-muted">
             <tr className="text-left">
               <th className="w-14 px-3 py-1.5">#</th>
@@ -125,7 +162,12 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
               <th className="w-20 px-2 py-1.5">인물</th>
               <th className="w-16 px-2 py-1.5">장소</th>
               <th className="px-2 py-1.5">묘사</th>
-              <th className="w-12 px-1 py-1.5 text-center">{isImage ? '이미지' : '보드'}</th>
+              <th className="w-14 px-1 py-1.5 text-center">{isImage ? '이미지' : '보드'}</th>
+              {!isImage && (
+                <th className="w-16 px-1 py-1.5 text-center" title="보드 그림을 그대로 이미지로 보내기 (크레딧 0)">
+                  이미지로
+                </th>
+              )}
               {isImage && (
                 <th className="w-12 px-1 py-1.5 text-center" title="체크한 컷만 Video 로 넘어갑니다">
                   <label className="flex cursor-pointer flex-col items-center gap-0.5 text-[10.5px]">
@@ -240,6 +282,19 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
                     )}
                   </span>
                   </td>
+                  {!isImage && (
+                    <td className="px-1 py-1.5 text-center" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        data-testid="row-to-image"
+                        disabled={!boardFile(s)}
+                        onClick={() => void boardToImage([s])}
+                        className="rounded border border-line px-1.5 py-0.5 text-[10.5px] text-muted hover:border-accent hover:text-ink disabled:opacity-30"
+                        title={boardFile(s) ? '이 보드 그림을 이미지로 보내기 (크레딧 0, 이전 이미지는 기록으로 남음)' : '보드 그림이 아직 없습니다'}
+                      >
+                        → 이미지
+                      </button>
+                    </td>
+                  )}
                   {isImage && (
                     <td className="px-1 py-1.5 text-center" onClick={(e) => e.stopPropagation()}>
                       <input data-testid="row-video" type="checkbox" checked={!!s.toVideo} onChange={(e) => void sendToVideo([s], e.target.checked)} title="이 컷을 영상으로 보내기 (Video 에 나옴)" />
@@ -248,7 +303,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
                 </tr>
                 {open && (
                   <tr className="bg-accent-soft/40" data-testid="shot-detail-row">
-                    <td colSpan={isImage ? 7 : 6} className="px-3 pb-3 pt-1">
+                    <td colSpan={7} className="px-3 pb-3 pt-1">
                       <ShotEditor shot={s} sequence={sequence} />
                     </td>
                   </tr>
@@ -258,7 +313,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
             })}
             {!shots.length && (
               <tr>
-                <td colSpan={isImage ? 7 : 6} className="px-3 py-6 text-center text-[12px] text-muted" data-testid="table-empty">
+                <td colSpan={7} className="px-3 py-6 text-center text-[12px] text-muted" data-testid="table-empty">
                   샷이 없습니다 — Sources 에서 시나리오를 가져와 샷 분해를 먼저 하세요
                 </td>
               </tr>

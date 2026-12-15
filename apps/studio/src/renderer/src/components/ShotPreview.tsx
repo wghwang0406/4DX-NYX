@@ -4,7 +4,6 @@ import type { Sequence, Version } from '@conti/domain'
 import { fileUrl, currentStageFile } from '../data/adapters'
 import { useProject } from '../state/project'
 import ImageLightbox from './ImageLightbox'
-import KindHistory from './KindHistory'
 
 const STATUS_LABEL: Record<string, string> = {
   none: '아직 없음',
@@ -127,8 +126,6 @@ export default function ShotPreview({ sequence, selectedShot, stage }: Props) {
             <span className="absolute left-0.5 top-0.5 rounded bg-black/60 px-1 text-[9.5px] text-white">v{v.n}</span>
           </button>
         ))}
-        <span className="ml-auto" />
-        <KindHistory shot={shot} of={stage === 'image' ? 'conti' : 'image'} />
       </div>
 
       {zoom && file && <ImageLightbox src={fileUrl(file)} caption={`${sequence.seq} ${shot.no} ${stage === 'image' ? '이미지' : '콘티'} v${versions.find((v) => v.id === currentId)?.n ?? ''}`} onClose={() => setZoom(false)} />}
