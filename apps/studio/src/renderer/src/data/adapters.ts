@@ -34,7 +34,8 @@ const REVIEW_LABEL: Record<string, string> = {
 }
 
 /** 도메인 Sequence → 타임라인 뷰 모델. 타임코드가 없으면(텍스트 입력) 길이를 추정해 이어 붙인다. */
-export function sequenceToScene(seq: Sequence, projectTitle: string, stage: 'conti' | 'image' = 'conti'): Scene {
+/** stage 'video' = 영상 타임라인: 최종 이미지가 있으면 그것, 없으면 콘티·룩 */
+export function sequenceToScene(seq: Sequence, projectTitle: string, stage: 'conti' | 'image' | 'video' = 'conti'): Scene {
   let t = 0
   let estimated = false
   const shots: Shot[] = []
@@ -63,9 +64,9 @@ export function sequenceToScene(seq: Sequence, projectTitle: string, stage: 'con
       tOut,
       caption,
       review: s.review[0] ? { flag: s.review[0], label: REVIEW_LABEL[s.review[0]] ?? '확인' } : undefined,
-      stale: s.stages[stage].status === 'stale',
+      stale: stage !== 'video' && s.stages[stage].status === 'stale',
       image: (() => {
-        const f = currentStageFile(s, stage)
+        const f = stage === 'video' ? (currentStageFile(s, 'image') ?? currentStageFile(s, 'conti')) : currentStageFile(s, stage)
         return f ? fileUrl(f) : undefined
       })(),
       status: s.stages[stage].status,

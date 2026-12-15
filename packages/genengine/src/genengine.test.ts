@@ -553,7 +553,15 @@ describe('image stage (콘티 → 최종 이미지)', () => {
     await addView(store, 'EP01', 'c1', 'face', 'EP01/character/char/해수_Character_face_v1.png')
     await addView(store, 'EP01', 'c1', 'back', 'EP01/character/char/해수_Character_back_v1.png')
     await addView(store, 'EP01', 'l1', 'detail', 'EP01/character/loc/도로_Location_detail_v1.png')
-    await expect(planRequest({ store, models }, 'image_generate', { seq: 'S41', shots: ['0030'] }, 'approved')).rejects.toThrow(/콘티 이미지가 없습니다: 0030/)
+    // 콘티 없음 → 샷 설계(행동·구도 포함)와 에셋 시트로 바로, 콘티 레퍼런스 없이
+    const d = await planRequest({ store, models }, 'image_generate', { seq: 'S41', shots: ['0030'] }, 'approved')
+    const dp = d.plans.find((p) => p.target.type === 'shot')!
+    expect(d.notes.join()).toMatch(/콘티 없이 샷 정보·에셋 시트로 바로 그립니다: 0030/)
+    expect(dp.target).toMatchObject({ stage: 'image', shotNo: '0030' })
+    expect(dp.prompt).toMatch(/^Shot: |Shot: /m)
+    expect(dp.prompt).toMatch(/Action: /)
+    expect(dp.refs.some((r) => /콘티/.test(r.label))).toBe(false)
+    expect(dp.parentVersionId).toBeUndefined()
     const cv = await addConti(store, '0030')
     // 분석 없음 → 샷 표 값 폴백 + 안내
     const r0 = await planRequest({ store, models }, 'image_generate', { seq: 'S41', shots: ['0030'] }, 'approved')
@@ -593,19 +601,15 @@ describe('image stage (콘티 → 최종 이미지)', () => {
     expect(cx.rest).toEqual({ args: { seq: 'S41', shots: ['0040'], pilot: false, engine: 'codex' }, count: 1 })
   })
 
-  it('앞뒤 컷 포함: neighbours without conti are skipped with a note instead of failing the request', async () => {
+  it('앞뒤 컷 포함: neighbours without conti are drawn directly from the shot design', async () => {
     const { store } = await makeProject('img-nb')
     await addConti(store, '0010')
-    await addConti(store, '0030')
-    // 0020 은 콘티 없음 → 0010 을 고르고 앞뒤 포함하면 0020 은 빠진다
+    // 0020 은 콘티 없음 → 앞뒤 포함하면 0020 도 바로 그린다 (콘티 레퍼런스 없이)
     const r = await planRequest({ store, models }, 'image_generate', { seq: 'S41', shots: ['0010'] }, 'approved', { includeNeighbors: true })
-    expect(r.plans.filter((p) => p.target.type === 'shot').map((p) => (p.target as { shotNo: string }).shotNo)).toEqual(['0010'])
-    expect(r.notes.join('\n')).toMatch(/콘티가 없는 0020 은\(는\) 뺐습니다/)
-    // 0030 을 고르면 앞뒤 중 0040 은 콘티 없음(빠짐), 0020 도 없음 → 0030 만
-    const r2 = await planRequest({ store, models }, 'image_generate', { seq: 'S41', shots: ['0030'] }, 'approved', { includeNeighbors: true })
-    expect(r2.plans.filter((p) => p.target.type === 'shot')).toHaveLength(1)
-    // 고른 컷 자체에 콘티가 없으면 여전히 거절
-    await expect(planRequest({ store, models }, 'image_generate', { seq: 'S41', shots: ['0020'] }, 'approved', { includeNeighbors: true })).rejects.toThrow(/0020/)
+    const shots = r.plans.filter((p) => p.target.type === 'shot')
+    expect(shots.map((p) => (p.target as { shotNo: string }).shotNo)).toEqual(['0010', '0020'])
+    expect(shots[0].refs.some((x) => /콘티/.test(x.label))).toBe(true)
+    expect(shots[1].refs.some((x) => /콘티/.test(x.label))).toBe(false)
   })
 
   it('no location asset → one Soul Cinema background job first, shots depend on it; existing Background.png is reused', async () => {

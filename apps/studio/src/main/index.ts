@@ -415,21 +415,15 @@ function createWindow(): BrowserWindow {
           r.controls = await js(`document.querySelector('[data-testid=group-controls]')?.textContent.slice(0, 120)`)
           r.stripes = await js(`[...document.querySelectorAll('[data-shot-row] td:first-child')].filter(td => td.style.boxShadow).length`)
           await snap('multi-shots')
-          // Images 에서 영상 모델: 이 묶음 = Seedance 2.5, 기본 = Kling 3.0
+          // Images 에서 영상 모델 하나 (프로젝트) — Kling 3.0
           {
             const pick = (sel: string, v: string) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
             r.imageBar = await js(`document.querySelector('[data-testid=video-model-bar]')?.textContent.slice(0, 80)`)
-            await pick('[data-testid=image-video-model]', 'seedance_2_5')
-            await wait(600)
             await pick('[data-testid=image-video-default]', 'kling3_0')
             await wait(700)
-            const sq2 = await s41()
             const pj = JSON.parse(await readFile(join(root(), '.conti/project.json'), 'utf8'))
-            r.imageModels = { group: sq2.shots.find((x: { no: string }) => x.no === '0020')?.videoPlan?.model, def: pj.defaults.videoModel, options: await js(`[...document.querySelectorAll('[data-testid=image-video-model] option')].map(o => o.textContent)`) }
+            r.imageModels = { def: pj.defaults.videoModel, selects: await js(`document.querySelectorAll('[data-testid=video-model-bar] select').length`), timelineInImages: await js(`!!document.querySelector('[data-testid=video-model-bar]') && document.querySelectorAll('button[data-shot]').length`), headerButtons: await js(`!!document.querySelector('[data-testid=promote-look]') || !!document.querySelector('[data-testid=images-needed]')`) }
             await snap('multi-images-model')
-            // 다음 단계(기본 모델 바꾸기)를 위해 기본은 되돌린다
-            await pick('[data-testid=image-video-default]', '')
-            await wait(500)
           }
           const sq = await s41()
           r.groups = (sq.groups ?? []).map((g: { shotIds: string[]; image: string; video: string }) => ({ shots: g.shotIds.map((id: string) => sq.shots.find((x: { id: string; no: string }) => x.id === id)?.no), image: g.image, video: g.video }))
@@ -449,6 +443,11 @@ function createWindow(): BrowserWindow {
           const after = await s41()
           r.versions = ['0020', '0030', '0040'].map((no) => after.shots.find((x: { no: string }) => x.no === no)?.panels[0]?.versions.image.slice(-1)[0]?.file)
           r.gridFiles = await readdir(join(root(), 'EP01/Image/S41/_grid')).catch(() => [])
+          // 콘티 없는 0050 — Storyboard 를 거치지 않고 바로 최종 이미지
+          const dr = await h.requestSpend('image_generate', { seq: 'S41', shots: ['0050'] })
+          const dp = await h.spendPreview(dr.requestId)
+          r.direct = { notes: dp.notes, refs: dp.items.find((x) => x.target.includes('0050'))?.refs, prompt: dp.items.find((x) => x.target.includes('0050'))?.prompt.split('\n').slice(0, 3) }
+          await h.spendDecide(dr.requestId, 'rejected')
           // Video 탭
           await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Video')?.click()`)
           await until(`!!document.querySelector('[data-testid=video-view]')`, 4000)
@@ -462,13 +461,12 @@ function createWindow(): BrowserWindow {
           r.klingWarn = await js(`document.querySelector('[data-testid=video-unit-detail]')?.textContent.includes('첫·끝 2장만')`)
           await click('[data-video-model="auto"]')
           await wait(500)
-          // 프로젝트 기본 영상 모델 → Cinematic Studio Video 3.5, 0010 만 Kling 3.0 (행의 드롭다운)
-          const pick = (sel: string, v: string) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
-          await pick('[data-testid=video-default-model]', 'cinematic_studio_video_3_5')
+          // Video: 0020 묶음만 Seedance 2.5 (이 영상만) — 나머지는 Images 에서 정한 Kling 3.0
+          await click('[data-video-model="seedance_2_5"]')
           await wait(700)
-          await pick('[data-video-unit="0010"] [data-testid=video-row-model]', 'kling3_0')
-          await wait(700)
-          r.models = await js(`[...document.querySelectorAll('[data-video-unit]')].slice(0, 3).map(e => e.dataset.videoUnit + ': ' + e.querySelector('[data-testid=video-row-model]').selectedOptions[0].textContent + ' | ' + e.querySelector('[data-video-shot]').textContent.replace(/\\s+/g, ' ').slice(0, 120))`)
+          r.models = await js(`[...document.querySelectorAll('[data-video-unit]')].slice(0, 3).map(e => e.dataset.videoUnit + ': ' + e.querySelector('[data-video-shot]').textContent.replace(/\\s+/g, ' ').slice(0, 90))`)
+          r.videoSelects = await js(`document.querySelectorAll('[data-testid=video-view] select').length`)
+          r.videoTimeline = await js(`document.querySelectorAll('button[data-shot]').length`)
           r.defaultSaved = JSON.parse(await readFile(join(root(), '.conti/project.json'), 'utf8')).defaults.videoModel
           await click('[data-testid=video-estimate]')
           await until(`document.querySelector('[data-testid=video-estimate]')?.textContent.includes('예상 ') && !document.querySelector('[data-testid=video-estimate]')?.textContent.includes('확인 중')`, 15000)

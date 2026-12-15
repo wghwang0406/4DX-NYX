@@ -7,7 +7,7 @@ import { ROUTE, type ModelTable } from './models'
 import { buildContiPrompt, styleLineFor } from './prompts/conti'
 import { charPlatePrompt, charSheetPrompt, locMasterPrompt, locViewPrompt, propPrompt } from './prompts/assets'
 import { restylePrompt, surgicalEditPrompt } from './prompts/edit'
-import { buildGridImagePrompt, buildShotImagePrompt, imageViewsForShotSize, type ImageRef } from './prompts/image'
+import { buildGridImagePrompt, buildShotImagePrompt, finalStyleLine, imageViewsForShotSize, type ImageRef } from './prompts/image'
 import { currentContiVersion, latestView, pickShotRefs, pickView } from './refs'
 
 export type SpendKind = 'conti_generate' | 'assets_generate' | 'image_edit' | 'panel_restyle' | 'image_generate'
@@ -217,17 +217,15 @@ async function planImage(ctx: PlanContext, a: { seq: string; shots: string[]; pi
     const shot = liveShots(seq).find((s) => s.no === no)
     return !!shot && !!currentContiVersion(shot)
   }
-  // 고른 컷은 콘티가 꼭 있어야 하고, [앞뒤 컷 포함] 으로 붙은 컷은 콘티가 있는 것만 (없으면 빼고 알린다)
-  const noConti = a.shots.filter((no) => !hasConti(no))
-  if (noConti.length) throw new PlanError(`콘티 이미지가 없습니다: ${noConti.join(', ')} — 먼저 콘티를 만드세요`)
+  // 콘티(룩)가 있으면 그걸 구도 가이드로, 없으면 샷 설계(사이즈·앵글·행동)와 에셋 시트로 바로 그린다
+  const missingShot = a.shots.filter((no) => !liveShots(seq).some((s) => s.no === no))
+  if (missingShot.length) throw new PlanError(`샷 없음: ${missingShot.join(', ')}`)
+  const direct = a.shots.filter((no) => !hasConti(no))
+  if (direct.length) notes.push(`콘티 없이 샷 정보·에셋 시트로 바로 그립니다: ${direct.join(', ')}`)
   let nos = a.shots
   if (opts.includeNeighbors) {
-    const expanded = expandNeighbors(seq, a.shots)
-    const extra = expanded.filter((no) => !a.shots.includes(no))
-    const skipped = extra.filter((no) => !hasConti(no))
-    nos = expanded.filter((no) => a.shots.includes(no) || hasConti(no))
+    nos = expandNeighbors(seq, a.shots)
     if (nos.length !== a.shots.length) notes.push(`앞뒤 컷 포함: ${nos.length - a.shots.length}장 추가`)
-    if (skipped.length) notes.push(`앞뒤 컷 중 콘티가 없는 ${skipped.join(', ')} 은(는) 뺐습니다`)
   }
   const pilot = decision === 'pilot' || !!a.pilot
   let rest: PlanResult['rest']
@@ -302,7 +300,24 @@ async function planImage(ctx: PlanContext, a: { seq: string; shots: string[]; pi
   for (const no of nos) {
     if (gridDone.has(no)) continue
     const shot = liveShots(seq).find((s) => s.no === no)!
-    const conti = currentContiVersion(shot)!
+    const conti = currentContiVersion(shot)
+    if (!conti) {
+      // 콘티 없이 바로 — 콘티 프롬프트와 같은 샷 설계(사이즈·앵글·장소·인물·행동·구도)를 최종 룩 스타일로
+      const refs = pickShotRefs(shot, assets, ctx.models.maxImages(model))
+      const built = buildContiPrompt({ project, sequence: seq, shot, assets, style: 'cinematic', refs, styleLine: finalStyleLine(project) })
+      plans.push({
+        kind: 'image_generate',
+        target: { type: 'shot', ep: seq.ep, seq: seq.seq, shotId: shot.id, shotNo: shot.no, stage: 'image' },
+        model,
+        params: imageParams(ctx.models, model, project),
+        prompt: built.text,
+        refs: refs.map((r) => ({ file: r.file, label: `${r.tag} ${r.view}` })),
+        source: 'generated',
+        lint: built.warnings,
+        style: 'cinematic',
+      })
+      continue
+    }
     const an = shot.imageAnalysis?.contiVersionId === conti.id ? shot.imageAnalysis : undefined
     if (!an) unanalyzed.push(no)
     const useConti = an?.useConti ?? true

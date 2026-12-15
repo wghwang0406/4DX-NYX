@@ -81,9 +81,8 @@ export default function ShotPreview({ sequence, selectedShot, stage }: Props) {
           ) : (
             <button
               data-testid="shot-image-generate"
-              disabled={!hasConti}
               onClick={() => void spend('image_generate')}
-              title={hasConti ? '이 컷의 콘티를 구도 가이드로 최종 이미지 생성 (승인 카드)' : '먼저 콘티를 만드세요'}
+              title={hasConti ? '이 컷의 콘티·룩을 구도 가이드로 최종 이미지 생성 (승인 카드)' : '콘티 없이 샷 정보(사이즈·앵글·행동)와 에셋 시트로 바로 최종 이미지 생성 (승인 카드)'}
               className="flex items-center gap-1 rounded-md bg-accent px-2 py-0.5 text-[11.5px] font-medium text-white hover:brightness-110 disabled:opacity-40"
             >
               <Sparkles size={12} /> {versions.length ? '이미지 다시 생성' : '이 컷 이미지 생성'}
@@ -98,15 +97,19 @@ export default function ShotPreview({ sequence, selectedShot, stage }: Props) {
             <img data-testid="shot-preview-image" src={fileUrl(file)} alt="" className="max-h-full max-w-full object-contain" draggable={false} />
             <Maximize2 size={14} className="absolute right-2 top-2 text-white/0 group-hover:text-white/70" />
           </button>
-        ) : stage === 'image' && hasConti ? (
+        ) : stage === 'image' ? (
           // 이미지 탭엔 콘티 그림을 보여 주지 않는다 — 영상용 최종 이미지 자리
-          <div className="text-center text-[12px] leading-relaxed text-white/60" data-testid="image-empty">
+          <div className="px-6 text-center text-[12px] leading-relaxed text-white/60" data-testid="image-empty">
             아직 영상용 이미지가 없습니다
             <br />
-            <span className="text-white/40">콘티는 Storyboard 에서 확인하고, [이 컷 이미지 생성] 으로 만듭니다 (콘티 분석 → 승인 카드)</span>
+            <span className="text-white/40">
+              {hasConti
+                ? '[이 컷 이미지 생성] — 이 컷의 콘티·룩을 구도 가이드로 만듭니다'
+                : '[이 컷 이미지 생성] — 콘티 없이 샷 정보(사이즈·앵글·행동)와 에셋 시트로 바로 만듭니다. 구도를 먼저 잡고 싶으면 Storyboard 에서 콘티·룩을 그리세요'}
+            </span>
           </div>
         ) : (
-          <div className="text-[12px] text-white/50">{stage === 'image' ? '콘티가 없어 이미지를 만들 수 없습니다 — Storyboard 에서 콘티·룩 먼저' : '아직 콘티 이미지가 없습니다'}</div>
+          <div className="text-[12px] text-white/50">아직 콘티 이미지가 없습니다</div>
         )}
       </div>
 

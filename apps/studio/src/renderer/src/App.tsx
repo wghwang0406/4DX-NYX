@@ -108,8 +108,8 @@ function Shell() {
   // Conti 왼쪽 위: 컷 상세(기본) / 원본 영상(영상 입력 시퀀스만). 애니매틱 재생은 Conti Export 로 옮겼다.
   // Storyboard 오른쪽: 고른 컷 크게 / 시트 / 원본 영상(영상 입력 시퀀스만)
   const [contiTab, setContiTab] = useState<'detail' | 'sheet' | 'video'>('detail')
-  // Images 화면의 타임라인은 최종 이미지 단계 그림으로
-  const imageScene = useMemo(() => (sequence && nav === 'Images' ? sequenceToScene(sequence, project?.title ?? '', 'image') : null), [sequence, nav, project])
+  // Video 화면의 타임라인 — 최종 이미지(없으면 콘티·룩)
+  const videoScene = useMemo(() => (sequence && nav === 'Video' ? sequenceToScene(sequence, project?.title ?? '', 'video') : null), [sequence, nav, project])
   // Conti 시트 크게 보기·저장 (예전 Conti Export). ?lab=1 이면 Template Lab 으로 연다 (캡처용)
   const [sheetOpen, setSheetOpen] = useState(() => new URLSearchParams(window.location.search).get('lab') === '1')
   const videoTab = !!scene?.video && contiTab === 'video' && nav === 'Conti'
@@ -127,8 +127,8 @@ function Shell() {
   }, [nav, videoTab])
 
   // 타임라인이 있는 화면(Conti·Images) — 재생은 타임라인이 맡고, 원본 영상 탭이면 플레이어(<video>)가 맡는다
-  const timelineScreen = (nav === 'Conti' || nav === 'Images') && !!scene
-  const timelineScene = nav === 'Images' && imageScene ? imageScene : scene
+  const timelineScreen = (nav === 'Conti' || nav === 'Video') && !!scene
+  const timelineScene = nav === 'Video' && videoScene ? videoScene : scene
   const lastTick = useRef(0)
   useEffect(() => {
     if (!playing || videoTab || !timelineScreen) return
@@ -225,7 +225,7 @@ function Shell() {
   // Conti 에서 아무 컷도 안 골랐으면 첫 컷을 고른다 (컷 상세가 비지 않게). 위의 씬 전환 초기화보다 뒤에 둔다.
   const firstShot = scene?.shots[0]?.no
   useEffect(() => {
-    if ((nav === 'Conti' || nav === 'Images') && !selectedShot && firstShot) selectShot(firstShot)
+    if ((nav === 'Conti' || nav === 'Images' || nav === 'Video') && !selectedShot && firstShot) selectShot(firstShot)
   }, [nav, selectedShot, firstShot, selectShot])
 
   const changeDuration = useCallback(
@@ -240,8 +240,8 @@ function Shell() {
   const workArea =
     nav === 'Images' && sequence ? (
       // Images = 영상으로 넘어갈 최종 이미지: 목록 + 고른 샷의 이미지 크게 + 타임라인
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,2fr)_minmax(0,1fr)] gap-3 p-3 pt-0">
-        <div className="grid min-h-0 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 pt-0">
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
           <div className="flex min-h-0 flex-col gap-2">
             {selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
             <VideoModelBar sequence={sequence} shotNo={selectedShot} />
@@ -249,7 +249,6 @@ function Shell() {
           </div>
           <ShotPreview sequence={sequence} selectedShot={selectedShot} stage="image" />
         </div>
-        {imageScene && <Timeline scene={imageScene} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={changeDuration} playing={playing} onPlayPause={playPause} />}
       </div>
     ) : nav === 'Conti' ? (
       // Storyboard = 샷(설계 — 표) + 룩(그림) 한 화면: 위 룩 막대 / 왼쪽 컷 표 / 오른쪽 고른 컷 크게·시트 / 아래 버전·타임라인 (멀티샷 묶기는 Images)
@@ -308,7 +307,14 @@ function Shell() {
         <Timeline scene={scene!} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={sequence ? changeDuration : undefined} playing={playing} onPlayPause={playPause} />
       </div>
     ) : nav === 'Video' && sequence ? (
-      <VideoView sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_minmax(0,0.5fr)] gap-2 pb-3">
+        <VideoView sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
+        {videoScene && (
+          <div className="flex min-h-0 min-w-0 flex-col px-3">
+            <Timeline scene={videoScene} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={changeDuration} playing={playing} onPlayPause={playPause} />
+          </div>
+        )}
+      </div>
     ) : (
       <ComingSoon nav={nav} />
     )

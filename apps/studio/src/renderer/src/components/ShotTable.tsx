@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react'
-import { Images, RefreshCw, Brush, Sparkles } from 'lucide-react'
+import { Images, RefreshCw, Brush } from 'lucide-react'
 import type { Sequence, Shot, ShotSize } from '@conti/domain'
 import { useProject } from '../state/project'
 import { GROUP_COLORS } from './Timeline'
@@ -44,12 +44,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
     return cur?.source === 'video_frame'
   })
 
-  // 이미지 탭: 콘티가 있고 이미지가 없거나 재생성 필요한 컷만
-  const withConti = shots.filter((s) => !!s.stages.conti.currentVersionId)
-  const imageNeeds = withConti.filter((s) => ['none', 'stale', 'failed'].includes(s.stages.image.status))
   const groupOf = (id: string) => sequence.groups.findIndex((g) => g.shotIds.includes(id))
-  // 룩을 그대로 최종으로 — 룩(콘티)은 있는데 최종 이미지가 아직 없는 컷
-  const promotable = withConti.filter((s) => !s.stages.image.currentVersionId)
 
   async function requestImages(nos: string[]) {
     setErr(null)
@@ -98,33 +93,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
         </span>
         <span className="flex items-center gap-1.5">
           {err && <span className="text-[11px] text-red-300">{err}</span>}
-          {stage === 'image' ? (
-            <>
-            <button
-              data-testid="promote-look"
-              disabled={!promotable.length}
-              onClick={() =>
-                void window.conti.api.sequence
-                  .promoteLook(sequence.seq, promotable.map((s) => s.no))
-                  .then((nos) => setErr(nos.length ? null : '바꿀 컷이 없습니다'))
-                  .catch((e: Error) => setErr(e.message))
-              }
-              className="flex items-center gap-1 rounded-md border border-line px-2 py-1 text-[11.5px] hover:bg-panel-2 disabled:opacity-40"
-              title="룩(콘티) 그림을 그대로 최종 이미지로 씁니다 — 같은 파일, 크레딧 0. 이미 최종 이미지가 있는 컷은 건드리지 않습니다"
-            >
-              룩 그대로 최종으로 {promotable.length ? `(${promotable.length})` : ''}
-            </button>
-            <button
-              data-testid="images-needed"
-              disabled={!imageNeeds.length}
-              onClick={() => void requestImages(imageNeeds.map((s) => s.no))}
-              className="flex items-center gap-1 rounded-md bg-accent px-2 py-1 text-[11.5px] font-medium text-white hover:brightness-110 disabled:opacity-40"
-              title="콘티가 있고 이미지가 없거나 재생성 필요한 컷만 (승인 카드에서 1장만 먼저 가능). 한 컷씩은 오른쪽 [이 컷 이미지 생성]"
-            >
-              <Sparkles size={12} /> 콘티 있는 컷 이미지 생성 {imageNeeds.length ? `(${imageNeeds.length})` : ''}
-            </button>
-            </>
-          ) : (
+          {stage === 'image' ? null : (
           <>
           {frames.length > 0 && (
             <button
@@ -171,8 +140,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
           <tbody>
             {shots.map((s) => {
               const stageStatus = s.stages[stage].status
-              const noConti = stage === 'image' && !s.stages.conti.currentVersionId
-              const st = noConti ? { icon: '–', label: '콘티 없음' } : (STATUS[stageStatus] ?? STATUS.none)
+              const st = STATUS[stageStatus] ?? STATUS.none
               const open = selectedShot === s.no
               return (
                 <Fragment key={s.id}>
@@ -237,7 +205,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect, stage = 'c
                   <td className="px-2 py-1.5 text-center" title={st.label}>
                     <span className="inline-flex items-center gap-1">
                       {st.icon}
-                      {!noConti && (stageStatus === 'stale' || stageStatus === 'failed') && (
+                      {(stageStatus === 'stale' || stageStatus === 'failed') && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation()
