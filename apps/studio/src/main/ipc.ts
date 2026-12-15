@@ -252,6 +252,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
     return { stale, actionEn, warn }
   })
   ipcMain.handle('sequence:promptPreview', (_e, seq: string, shotNo: string) => requireHost().promptPreview(seq, shotNo))
+  ipcMain.handle('sequence:promptToKo', (_e, en: string) => requireHost().promptToKo(en))
   ipcMain.handle('sequence:setVideoPlan', async (_e, seq: string, shotId: string, patch: Record<string, unknown>) => {
     const s = requireStore()
     const shot = s.getSequence(seq)?.shots.find((x) => x.id === shotId)

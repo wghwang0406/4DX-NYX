@@ -32,6 +32,7 @@ const api: Api = {
     setVideoPlan: (seq, shotId, patch) => invoke('sequence:setVideoPlan', seq, shotId, patch),
     editShot: (seq, shotId, patch) => invoke('sequence:editShot', seq, shotId, patch),
     promptPreview: (seq, shotNo) => invoke('sequence:promptPreview', seq, shotNo),
+    promptToKo: (en) => invoke('sequence:promptToKo', en),
     videoEstimate: (seq) => invoke('sequence:videoEstimate', seq),
     updateGroup: (seq, groupId, patch) => invoke('sequence:updateGroup', seq, groupId, patch),
     ungroup: (seq, groupId) => invoke('sequence:ungroup', seq, groupId),

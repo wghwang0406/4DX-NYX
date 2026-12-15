@@ -82,6 +82,8 @@ export interface Api {
     editShot(seq: string, shotId: string, patch: ShotEditPatch): Promise<{ stale: boolean; actionEn?: string; warn?: string }>
     /** 이 샷이 실제로 넘길 프롬프트 (콘티·룩 / 최종 이미지) — 무료 */
     promptPreview(seq: string, shotNo: string): Promise<{ conti?: { prompt: string; refs: string[]; style: string }; image?: { prompt: string; refs: string[]; direct: boolean; grid: boolean }; notes: string[] }>
+    /** 프롬프트 보기 KR — 영문 프롬프트의 한국어 번역 (보기용) */
+    promptToKo(en: string): Promise<string>
     /** 영상 단위 설정 (단위의 첫 컷) — 준 칸만 바뀐다. null 이면 그 칸을 자동으로 되돌린다 */
     setVideoPlan(seq: string, shotId: string, patch: Record<string, unknown>): Promise<void>
     /** 영상 단위별 예상 크레딧 (generate cost — 무료). 실패한 단위는 error */

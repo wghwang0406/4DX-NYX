@@ -53,17 +53,6 @@ export const CAMERAS: Array<{ ko: string; en: string }> = [
   { ko: '오빗(주위를 돎)', en: 'orbit' },
 ]
 
-/** 대각 화각 (Cinedance) */
-export const FOVS: Array<{ deg: number; ko: string }> = [
-  { deg: 107, ko: '107° 초광각' },
-  { deg: 84, ko: '84° 광각' },
-  { deg: 63, ko: '63°' },
-  { deg: 47, ko: '47° 표준' },
-  { deg: 29, ko: '29° 망원' },
-  { deg: 18, ko: '18° 장망원' },
-  { deg: 8, ko: '8° 초망원' },
-]
-
 const norm = (s?: string) => (s ?? '').trim().toLowerCase()
 /** 저장된 영문 값 → 한글 (모르는 값은 그대로) */
 export const koOf = (list: Array<{ ko: string; en: string }>, en?: string) => list.find((x) => norm(x.en) === norm(en))?.ko ?? en ?? ''

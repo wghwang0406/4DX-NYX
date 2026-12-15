@@ -130,6 +130,7 @@ export class AgentHost {
           const inp = promptInput<Array<{ id: string; field: string; en: string }>>(req.prompt) ?? []
           return { data: { items: inp.map((x) => ({ id: x.id, field: x.field, ko: `[번역] ${x.en}` })) } }
         }
+        if ('promptKo' in props) return { data: { promptKo: `[번역] ${(/<<<PROMPT\n([\s\S]*?)\nPROMPT>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
         if ('actionEn' in props) return { data: { actionEn: `[fake] ${(/<<<ACTION\n([\s\S]*?)\nACTION>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
         if ('instructionEn' in props) return { data: { instructionEn: `[fake] ${(/<<<EDIT\n([\s\S]*?)\nEDIT>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
         if ('styleEn' in props) return { data: { styleEn: `[fake] ${(/<<<STYLE\n([\s\S]*?)\nSTYLE>>>/.exec(req.prompt) ?? [])[1] ?? ''} style.` } }
@@ -160,6 +161,26 @@ export class AgentHost {
     const en = (r.data.actionEn ?? '').trim()
     if (!en) throw new Error('묘사를 영문으로 옮기지 못했습니다')
     return en
+  }
+
+  private promptKoCache = new Map<string, string>()
+  /** 프롬프트 보기 KR — 영문 프롬프트를 읽기 쉬운 한국어로 (보기용, 생성에는 영문이 들어간다). 같은 글은 한 번만 */
+  async promptToKo(en: string): Promise<string> {
+    const hit = this.promptKoCache.get(en)
+    if (hit) return hit
+    const run = await this.aiRunner()
+    const prompt = [
+      'Translate this English image-generation prompt into natural Korean so a Korean film team can read what will be sent.',
+      'Keep the same lines and order. Keep @tags, numbers and "reference image N" (as "레퍼런스 이미지 N"). Do not add or drop anything.',
+      '<<<PROMPT',
+      en.trim(),
+      'PROMPT>>>',
+    ].join('\n')
+    const r = await run<{ promptKo: string }>({ prompt, images: [], schema: { type: 'object', properties: { promptKo: { type: 'string' } }, required: ['promptKo'] } })
+    const ko = (r.data.promptKo ?? '').trim()
+    if (!ko) throw new Error('번역하지 못했습니다')
+    this.promptKoCache.set(en, ko)
+    return ko
   }
 
   /** 이 샷이 지금 설정으로 실제로 넘길 프롬프트 — 콘티·룩(Storyboard) / 최종 이미지(Images). 무료, 생성하지 않는다 */

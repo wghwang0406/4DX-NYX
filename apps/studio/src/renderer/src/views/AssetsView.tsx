@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Box, User, MapPin, Package, Play, Images, ChevronDown, ChevronRight, ChevronsUpDown, Download, History, Copy, Unlink } from 'lucide-react'
+import { Box, User, MapPin, Package, Play, Images, ChevronDown, ChevronRight, ChevronsUpDown, Download, History, Unlink } from 'lucide-react'
 import { ASSET_VIEWS, KO_PAIRS, assetSeqs, koState, shotUsesTag, type Asset, type KoPairEn } from '@conti/domain'
 import { useProject } from '../state/project'
 import { fileUrl } from '../data/adapters'
 import AssetViewer from '../components/AssetViewer'
 import AssetKoView from '../components/AssetKoView'
 import AssetHistory from '../components/AssetHistory'
-import AssetImport, { AssetCopyForm } from '../components/AssetImport'
+import AssetImport from '../components/AssetImport'
 import ReviewPanel from '../components/ReviewPanel'
 import EngineSwitch from '../components/EngineSwitch'
 import SceneSend from '../components/SceneSend'
@@ -19,7 +19,7 @@ const VIEW_LABEL: Record<string, string> = { sheet: '시트', front: '정면', b
 /**
  * 에셋 사전 — AI(conti-setup)가 추출한 등장체/배경/소품 + 시트·뷰 이미지. 생성은 승인 카드를 거친다.
  * 에셋은 에피소드 단위로 저장되고, 화면은 씬별 탭으로 나눠 보여 준다 (나오는 씬 = usedIn ∪ 샷 태그, assetSeqs).
- * 씬 탭은 헤더의 현재 씬과 같이 움직인다. 다른 씬 에셋은 [다른 씬에서 가져오기]로 그대로 쓰거나(연결) 복제해서 변형한다.
+ * 씬 탭은 헤더의 현재 씬과 같이 움직인다. 다른 씬 에셋은 [다른 씬에서 가져오기]나 카드의 [씬으로 보내기]로 같이 쓴다.
  */
 export default function AssetsView() {
   const { sequences, seq, setSeq } = useProject()
@@ -30,9 +30,9 @@ export default function AssetsView() {
   // 어느 씬에도 안 걸린 에셋 (예전 에셋·씬에서 다 뺀 것) — 있을 때만 [씬 미지정] 탭
   const [unassignedTab, setUnassignedTab] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  // 카드별 열린 패널 — 히스토리 / 복제해서 변형
-  const [panel, setPanel] = useState<Record<string, 'history' | 'copy' | undefined>>({})
-  const togglePanel = (id: string, p: 'history' | 'copy') => setPanel((x) => ({ ...x, [id]: x[id] === p ? undefined : p }))
+  // 카드별 열린 패널 — 히스토리
+  const [panel, setPanel] = useState<Record<string, 'history' | undefined>>({})
+  const togglePanel = (id: string, p: 'history') => setPanel((x) => ({ ...x, [id]: x[id] === p ? undefined : p }))
   const [running, setRunning] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   // 크게 보기 (썸네일 클릭) — 다시 생성은 뷰어 안의 버튼으로만
@@ -170,7 +170,7 @@ export default function AssetsView() {
             disabled={!scoped}
             onClick={() => setImporting(true)}
             className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-[12.5px] hover:bg-panel-2 disabled:opacity-50"
-            title="다른 씬의 에셋을 이 씬에서 그대로 쓰거나 복제해서 변형"
+            title="다른 씬의 에셋을 이 씬에서도 그대로 쓰기"
           >
             <Download size={14} /> 다른 씬에서 가져오기
           </button>
@@ -319,16 +319,6 @@ export default function AssetsView() {
                         >
                           <History size={11} /> 히스토리
                         </button>
-                        {epSeqs.length > 0 && (
-                          <button
-                            data-testid="card-copy"
-                            onClick={() => togglePanel(a.id, 'copy')}
-                            className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] ${panel[a.id] === 'copy' ? 'border-accent text-ink' : 'border-line text-muted hover:text-ink'}`}
-                            title="조금 다르게 쓸 새 에셋(_B)을 만들어 고른 씬으로 보낸다"
-                          >
-                            <Copy size={11} /> 복제해서 변형
-                          </button>
-                        )}
                         {scoped && (seqsOf.get(a.id) ?? []).includes(scoped) && (
                           <button
                             data-testid="card-unlink"
@@ -353,20 +343,6 @@ export default function AssetsView() {
                         <AssetHistory asset={a} ep={ep} />
                       </div>
                     )}
-                    {panel[a.id] === 'copy' && epSeqs.length > 0 && (
-                      <AssetCopyForm
-                        asset={a}
-                        ep={ep}
-                        seq={scoped ?? epSeqs[0].seq}
-                        sequences={epSeqs}
-                        taken={allAssets.map((x) => x.tag)}
-                        onCancel={() => togglePanel(a.id, 'copy')}
-                        onDone={(m) => {
-                          setNotice(m)
-                          togglePanel(a.id, 'copy')
-                        }}
-                      />
-                    )}
                   </div>
                   )
                 })}
@@ -381,7 +357,6 @@ export default function AssetsView() {
           seq={scoped}
           assets={allAssets}
           seqsOf={seqsOf}
-          sequences={epSeqs}
           onClose={() => setImporting(false)}
           onDone={(m) => {
             setNotice(m)

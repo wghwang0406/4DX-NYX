@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Code2, Loader2, Plus, X } from 'lucide-react'
 import type { Asset, Sequence, Shot } from '@conti/domain'
-import { ANGLES, CAMERAS, FOVS, SIZE_EN, SIZE_KO } from '../data/shotVocab'
+import { ANGLES, CAMERAS, SIZE_EN, SIZE_KO } from '../data/shotVocab'
 import type { ShotEditPatch } from '../../../shared/ipc'
 
 const clean = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')
@@ -23,6 +23,8 @@ export default function ShotEditor({ shot, sequence }: { shot: Shot; sequence: S
   const [preview, setPreview] = useState<Preview | null>(null)
   const [customAngle, setCustomAngle] = useState(false)
   const [customCam, setCustomCam] = useState(false)
+  // 프롬프트 보기 KR — 영문 프롬프트의 한국어 번역 (보기용)
+  const [ko, setKo] = useState<Record<string, string>>({})
 
   useEffect(() => {
     void window.conti.api.assets.list(sequence.ep).then(setAssets).catch(() => setAssets([]))
@@ -41,6 +43,22 @@ export default function ShotEditor({ shot, sequence }: { shot: Shot; sequence: S
       live = false
     }
   }, [showPrompt, shot, sequence.seq])
+
+  useEffect(() => {
+    if (!showPrompt || lang !== 'ko' || !preview) return
+    let live = true
+    for (const text of [preview.conti?.prompt, preview.image?.prompt]) {
+      if (!text || ko[text]) continue
+      void window.conti.api.sequence
+        .promptToKo(text)
+        .then((t) => live && setKo((m) => ({ ...m, [text]: t })))
+        .catch((e) => live && setKo((m) => ({ ...m, [text]: `번역하지 못했습니다 — ${clean(e)}` })))
+    }
+    return () => {
+      live = false
+    }
+  }, [showPrompt, lang, preview]) // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = (en: string) => (lang === 'en' ? en : (ko[en] ?? '한국어로 옮기는 중…'))
 
   const save = async (key: string, patch: ShotEditPatch) => {
     setBusy(key)
@@ -179,15 +197,6 @@ export default function ShotEditor({ shot, sequence }: { shot: Shot; sequence: S
                 <option value="__custom">직접 쓰기…</option>
               </select>
             )}
-            <select data-testid="edit-fov" value={shot.fovDeg ?? ''} onChange={(e) => void save('fov', { fovDeg: e.target.value ? Number(e.target.value) : null })} className={sel} title="대각 화각">
-              <option value="">화각 —</option>
-              {FOVS.map((f) => (
-                <option key={f.deg} value={f.deg}>
-                  {f.ko}
-                </option>
-              ))}
-              {shot.fovDeg && !FOVS.some((f) => f.deg === shot.fovDeg) && <option value={shot.fovDeg}>{shot.fovDeg}°</option>}
-            </select>
             <label className="flex items-center gap-1 text-muted">
               <input
                 data-testid="edit-duration"
@@ -262,10 +271,11 @@ export default function ShotEditor({ shot, sequence }: { shot: Shot; sequence: S
       {showPrompt && (
         <div data-testid="edit-prompt" className="space-y-2 rounded border border-line bg-panel p-2">
           {!preview && <div className="text-muted">불러오는 중…</div>}
+          {preview && lang === 'ko' && <div className="text-[10.5px] text-amber-400/90">한국어 번역 — 보기용입니다. 실제로 넘어가는 건 영문(EN)입니다</div>}
           {preview?.conti && (
             <div>
               <div className="text-[10.5px] text-muted">Storyboard — {preview.conti.style} 로 그릴 때 · 레퍼런스: {preview.conti.refs.join(', ') || '없음'}</div>
-              <pre className="mt-0.5 whitespace-pre-wrap font-mono text-[11px] text-ink/85">{preview.conti.prompt}</pre>
+              <pre data-testid="edit-prompt-conti" className="mt-0.5 whitespace-pre-wrap font-mono text-[11px] text-ink/85">{shown(preview.conti.prompt)}</pre>
             </div>
           )}
           {preview?.image && (
@@ -273,7 +283,7 @@ export default function ShotEditor({ shot, sequence }: { shot: Shot; sequence: S
               <div className="text-[10.5px] text-muted">
                 Images — 최종 이미지 {preview.image.grid ? '(멀티샷 한 장)' : preview.image.direct ? '(콘티 없이 바로)' : '(콘티·룩을 구도 가이드로)'} · 레퍼런스: {preview.image.refs.join(', ') || '없음'}
               </div>
-              <pre className="mt-0.5 whitespace-pre-wrap font-mono text-[11px] text-ink/85">{preview.image.prompt}</pre>
+              <pre data-testid="edit-prompt-image" className="mt-0.5 whitespace-pre-wrap font-mono text-[11px] text-ink/85">{shown(preview.image.prompt)}</pre>
             </div>
           )}
           {preview?.notes.length ? <div className="text-[10.5px] text-muted">{preview.notes.join(' · ')}</div> : null}

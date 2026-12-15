@@ -321,7 +321,9 @@ function createWindow(): BrowserWindow {
           r.prompt = await js(`[...document.querySelectorAll('[data-testid=edit-prompt] pre')].map(p => p.textContent.split('\\n').slice(0, 6).join(' | '))`)
           await snap('edit-prompt')
           await click('[data-testid=edit-lang-ko]')
-          await wait(300)
+          await until(`(document.querySelector('[data-testid=edit-prompt-conti]')?.textContent ?? '').startsWith('[번역]')`, 8000)
+          r.promptKo = await js(`[...document.querySelectorAll('[data-testid=edit-prompt] pre')].map(p => p.textContent.slice(0, 60))`)
+          r.fov = await js(`!!document.querySelector('[data-testid=edit-fov]')`)
           await snap('edit-ko')
         } catch (e) {
           r.error = String((e as Error).stack ?? e)
@@ -378,20 +380,6 @@ function createWindow(): BrowserWindow {
           r.afterMove = { s41: (await tags()).includes('@prop_우산') }
           await tab('S01')
           ;(r.afterMove as Record<string, unknown>).s01 = (await tags()).includes('@prop_우산')
-          // 3) S41 의 @prop_트럭 을 복제해 S01 로 보내기
-          await tab('S41')
-          await click('[data-asset="@prop_트럭"] [data-testid=card-copy]')
-          await until(`!!document.querySelector('[data-testid=copy-seq]')`, 2000)
-          await select('[data-testid=copy-seq]', 'S01')
-          await wait(200)
-          r.copyForm = await js(`document.querySelector('[data-testid=copy-form]')?.textContent.slice(0, 90)`)
-          await snap('r6-copy')
-          await click('[data-testid=copy-submit]')
-          await wait(900)
-          r.copyNotice = await notice()
-          r.copyInS41 = (await tags()).includes('@prop_트럭_B')
-          await tab('S01')
-          r.copyInS01 = (await tags()).includes('@prop_트럭_B')
           // 4) 이미지 크게 보기 → 헤더가 창 버튼과 안 겹침 / 엔진 / 글로 수정 → 승인 카드
           await tab('S01')
           await click('[data-asset="@의현_underwater"] [data-thumb="@의현_underwater:sheet"]')
@@ -709,41 +697,28 @@ function createWindow(): BrowserWindow {
           await until(`!document.querySelector('[data-testid=asset-import]')`, 3000)
           await wait(500)
           r.afterLink = { before: before41, after: (await tags()).length, has: (await tags()).includes('@loc_바닷속_night'), notice: await notice() }
-          // @prop_경찰차 복제해서 변형 → @prop_경찰차_B, S41 샷 태그도 바뀜
-          await js(`document.querySelector('[data-asset="@prop_경찰차"] [data-testid=card-copy]').click()`)
-          await until(`!!document.querySelector('[data-testid=copy-tag]')`, 2000)
-          r.copyDefault = await js(`[document.querySelector('[data-testid=copy-tag]').value, document.querySelector('[data-testid=copy-name]').value]`)
-          await snap('lib-copy-form')
-          await js(`document.querySelector('[data-testid=copy-submit]').click()`)
-          await until(`[...document.querySelectorAll('[data-asset]')].some(e => e.dataset.asset === '@prop_경찰차_B')`, 4000)
-          await wait(400)
-          const { readFile } = await import('node:fs/promises')
-          const root = ipcHandle!.currentRoot()!
-          const s41 = JSON.parse(await readFile(join(root, '.conti/episodes/EP01/sequences/S41.json'), 'utf8')) as { shots: Array<{ props: string[] }> }
-          r.afterCopy = {
-            tags41: await tags(),
-            notice: await notice(),
-            shotsB: s41.shots.filter((x) => x.props.includes('@prop_경찰차_B')).length,
-            shotsA: s41.shots.filter((x) => x.props.includes('@prop_경찰차')).length,
-            unassignedTab: await js(`document.querySelector('[data-seq-tab=unassigned]')?.textContent ?? null`),
+          // 이름 두 번 고치기 → 히스토리에 남음 → 첫 수정 시점으로 되돌리기
+          const A = '[data-asset="@prop_경찰차"]'
+          const rename = async (v: string) => {
+            await js(`document.querySelector('${A} [data-testid=name-text]').click()`)
+            await until(`!!document.querySelector('[data-testid=inline-nameKo]')`, 3000)
+            await js(`(() => { const el = document.querySelector('[data-testid=inline-nameKo]'); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })); el.blur(); return true })()`)
+            await until(`(document.querySelector('${A} [data-testid=name-text]')?.textContent ?? '') === ${JSON.stringify(v)}`, 4000)
           }
-          // 이름 고치기 → 히스토리에 남음 → [이 시점으로] 되돌리기
-          await js(`document.querySelector('[data-asset="@prop_경찰차_B"] button').click()`)
-          await until(`!!document.querySelector('[data-asset="@prop_경찰차_B"] [data-testid=name-text]')`, 3000)
-          await js(`document.querySelector('[data-asset="@prop_경찰차_B"] [data-testid=name-text]').click()`)
-          await until(`!!document.querySelector('[data-testid=inline-nameKo]')`, 3000)
-          await js(`(() => { const el = document.querySelector('[data-testid=inline-nameKo]'); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, '경찰차 B (전복)'); el.dispatchEvent(new Event('input', { bubbles: true })); el.blur(); return true })()`)
-          await until(`(document.querySelector('[data-asset="@prop_경찰차_B"] [data-testid=name-text]')?.textContent ?? '') === '경찰차 B (전복)'`, 4000)
-          await js(`document.querySelector('[data-asset="@prop_경찰차_B"] [data-testid=card-history]').click()`)
-          await until(`document.querySelectorAll('[data-asset="@prop_경찰차_B"] [data-history]').length >= 2`, 4000)
-          r.history = await js(`[...document.querySelectorAll('[data-asset="@prop_경찰차_B"] [data-history]')].map(e => e.dataset.history + ': ' + e.textContent.slice(0, 80))`)
+          await js(`document.querySelector('${A} button').click()`)
+          await until(`!!document.querySelector('${A} [data-testid=name-text]')`, 3000)
+          await rename('경찰차 (전복)')
+          await rename('경찰차 2')
+          await js(`document.querySelector('${A} [data-testid=card-history]').click()`)
+          await until(`document.querySelectorAll('${A} [data-history]').length >= 2`, 4000)
+          r.history = await js(`[...document.querySelectorAll('${A} [data-history]')].map(e => e.dataset.history + ': ' + e.textContent.slice(0, 80))`)
           await snap('lib-history')
-          await js(`document.querySelector('[data-asset="@prop_경찰차_B"] [data-history=copy] [data-testid=history-restore]').click()`)
-          await until(`(document.querySelector('[data-asset="@prop_경찰차_B"] [data-testid=name-text]')?.textContent ?? '') === '경찰차 B'`, 4000)
+          await js(`document.querySelectorAll('${A} [data-history=edit]')[1]?.querySelector('[data-testid=history-restore]')?.click()`)
+          await until(`(document.querySelector('${A} [data-testid=name-text]')?.textContent ?? '') === '경찰차 (전복)'`, 4000)
           await wait(400)
           r.afterRestore = {
-            name: await js(`document.querySelector('[data-asset="@prop_경찰차_B"] [data-testid=name-text]')?.textContent ?? null`),
-            history: await js(`[...document.querySelectorAll('[data-asset="@prop_경찰차_B"] [data-history]')].map(e => e.dataset.history)`),
+            name: await js(`document.querySelector('${A} [data-testid=name-text]')?.textContent ?? null`),
+            history: await js(`[...document.querySelectorAll('${A} [data-history]')].map(e => e.dataset.history)`),
           }
           // 이 씬에서 빼기: 샷이 쓰는 원래 경찰차는 비활성 / 방금 연결한 바닷속은 뺄 수 있음
           r.unlinkDisabled = await js(`document.querySelector('[data-asset="@prop_트럭"] [data-testid=card-unlink]')?.disabled ?? null`)
