@@ -147,7 +147,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                 </span>
                 <div className="flex shrink-0 gap-1">
                   {u.keyframes.slice(0, 4).map((f, k) => (
-                    <div key={k} className="relative h-12 w-20 overflow-hidden rounded border border-line bg-black">
+                    <div key={k} className={`relative h-12 overflow-hidden rounded border border-line bg-black ${u.keyframes.length > 1 ? 'w-14' : 'w-20'}`}>
                       <img src={fileUrl(f)} alt="" className="h-full w-full object-cover" draggable={false} />
                       <span className="absolute inset-x-0 bottom-0 bg-black/60 text-center text-[9px] text-white">{k === 0 ? '시작' : k === u.keyframes.length - 1 ? '끝' : `${k + 1}`}</span>
                     </div>
