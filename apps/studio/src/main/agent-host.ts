@@ -203,7 +203,7 @@ export class AgentHost {
    * 입력이 같으면(videoSlotsKey) 다시 부르지 않는다. 실패해도 생성은 막지 않는다 — 샷 영문 묘사로 대신하고 카드에 경고가 뜬다.
    * 나머지 섹션(레퍼런스 앵커·LOCATION MAP·화각·카메라·스타일·대사)은 코드가 채운다 (genengine/prompts/video.ts).
    */
-  async fillVideoSlots(seq: string, anchors: string[]): Promise<void> {
+  async fillVideoSlots(seq: string, anchors: string[]): Promise<string | undefined> {
     const s = this.store.getSequence(seq)
     if (!s) return
     const project = this.store.getProject()
@@ -259,7 +259,17 @@ export class AgentHost {
       log('info', `영상 흐름 영문 ${r.data.units?.length ?? 0}개 (${seq})`)
     } catch (e) {
       log('warn', `영상 흐름 영문 실패 — 샷 묘사로 대신합니다: ${(e as Error).message}`)
+      return (e as Error).message
     }
+  }
+
+  /** 영상 프롬프트 보기 — 지금 저장된 흐름 영문(slotsEn)으로 조립한 그대로 (AI 를 부르지 않는다) */
+  async videoPromptPreview(seq: string, anchorNo: string): Promise<{ prompt: string; model: string; refs: string[]; lint: string[]; notes: string[] }> {
+    const { models } = this.requireEngine()
+    const r = await planRequest({ store: this.store, models }, 'video_generate', { seq, units: [anchorNo] }, 'approved')
+    const p = r.plans[0]
+    if (!p) throw new Error('만들 영상이 없습니다')
+    return { prompt: p.prompt, model: p.model, refs: p.refs.map((x) => x.label), lint: p.lint, notes: r.notes }
   }
 
   private promptKoCache = new Map<string, string>()

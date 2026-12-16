@@ -86,6 +86,10 @@ export interface Api {
     promptToKo(en: string): Promise<string>
     /** 영상 단위 설정 (단위의 첫 컷) — 준 칸만 바뀐다. null 이면 그 칸을 자동으로 되돌린다 */
     setVideoPlan(seq: string, shotId: string, patch: Record<string, unknown>): Promise<void>
+    /** 영상: 흐름·연출(한국어)을 영문 섹션으로 옮겨 저장 (AI 텍스트 1회, 같은 글이면 건너뜀) */
+    videoSlots(seq: string, anchorNo: string): Promise<void>
+    /** 영상: 지금 설정으로 실제로 넘어갈 프롬프트 — 무료, 생성하지 않는다 */
+    videoPromptPreview(seq: string, anchorNo: string): Promise<{ prompt: string; model: string; refs: string[]; lint: string[]; notes: string[] }>
     /** 영상 단위별 예상 크레딧 (generate cost — 무료). 실패한 단위는 error */
     videoEstimate(seq: string): Promise<{ units: Array<{ id: string; credits?: number; error?: string }>; total: number; balance?: number }>
     /** 룩(콘티) 그림을 그대로 최종 이미지로 (같은 파일, 크레딧 0). 바꾼 샷 번호 */
