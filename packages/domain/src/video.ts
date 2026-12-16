@@ -20,6 +20,11 @@ export const VideoPlan = z.object({
   /** 연출 메모 (한국어) — 영상 프롬프트를 쓸 때 반영 */
   noteKo: z.string().default(''),
   /**
+   * 그림 한 장으로 멀티샷 — 묶지 않은 컷 하나를 영상 안에서 N컷으로 나눈다 (첫 컷 = 이 그림, 다음 컷들은 흐름 글로).
+   * 비우면 한 컷. 묶음(멀티샷 그룹)에는 쓰지 않는다.
+   */
+  innerCuts: z.number().int().min(2).max(6).optional(),
+  /**
    * AI 가 흐름(한국어)을 Cinedance 규격 영문 섹션으로 옮긴 것 — 입력(흐름·컷·길이·형식)이 같으면 다시 부르지 않는다 (key 로 판정).
    * 프롬프트의 나머지(레퍼런스 앵커·LOCATION MAP·화각·스타일·대사)는 코드가 데이터에서 채운다.
    */
@@ -109,7 +114,9 @@ export function videoUnits(seq: Pick<Sequence, 'shots'> & { groups: ShotGroup[] 
     const end = plan.endFile ?? (shots.length > 1 ? frames[frames.length - 1] : undefined)
     const middle = shots.length > 2 ? frames.slice(1, -1) : []
     const keyframes = [start, ...middle, end].filter((x): x is string => !!x)
-    const natural = Math.round(shots.reduce((n, x) => n + shotSec(x), 0))
+    // 그림 한 장 멀티샷은 컷마다 2.5초쯤 (짧은 컷 하나를 셋으로 나누면 1초짜리 컷이 된다)
+    const inner = !g && plan.innerCuts && plan.innerCuts > 1 ? plan.innerCuts : 0
+    const natural = Math.round(Math.max(shots.reduce((n, x) => n + shotSec(x), 0), inner * 2.5))
     const durationSec = plan.durationSec ?? Math.min(15, Math.max(3, natural))
     const warnings: string[] = []
     let model: VideoModel
@@ -136,10 +143,20 @@ export function videoUnits(seq: Pick<Sequence, 'shots'> & { groups: ShotGroup[] 
     if (!caps.aspects.includes(aspect)) warnings.push(`${caps.label} 는 ${aspect} 가 없습니다`)
     if (keyframes.length + (caps.refs ? plan.refs.length : 0) > caps.maxImages) warnings.push(`${caps.label} 는 이미지 ${caps.maxImages}장까지 — ${model === 'kling3_0' ? '첫·끝 2장만 씁니다' : '넘는 것은 뺍니다'}`)
     if (!caps.refs && plan.refs.length) warnings.push(`${caps.label} 는 레퍼런스를 못 씁니다 — 레퍼런스는 빠집니다`)
-    const format = !g ? 'single' : g.video === 'oneTake' ? 'oneTake' : 'multishot'
+    const format = !g ? (plan.innerCuts ? 'multishot' : 'single') : g.video === 'oneTake' ? 'oneTake' : 'multishot'
     units.push({ id: anchor.id, shots, format, groupId: g?.id, plan, keyframes, durationSec, model, autoReason: plan.model ? undefined : autoReason, warnings })
   }
   return units
+}
+
+/**
+ * 견적(generate cost) 용 파라미터 — omni_reference 는 서버가 "레퍼런스 미디어가 있어야" 라며 견적을 거절한다.
+ * 값은 이미지 유무와 상관없이 같다 (실측 2026-12-16: seedance_2_5 14초 1080p = 224 둘 다) → 견적에서만 모드를 뺀다.
+ */
+export function costParams(params: Record<string, string>): Record<string, string> {
+  if (params.mode !== 'omni_reference') return params
+  const { mode: _omit, ...rest } = params
+  return rest
 }
 
 /** 생성 때 넘길 파라미터 (견적·미리보기용 — 이미지는 빼고) */
@@ -153,13 +170,22 @@ export function videoParams(u: Pick<VideoUnit, 'model' | 'durationSec' | 'plan'>
   return { aspect_ratio: ar, duration: String(u.durationSec), resolution: '1080p' }
 }
 
-/** 컷마다 영상 안에서 차지하는 시간 (초) — 컷 길이 비율로 단위 길이를 나눈다. 흐름 글·프롬프트 ACTION TIMING 이 같은 값 */
-export function unitBeats(u: Pick<VideoUnit, 'shots' | 'durationSec'>): Array<{ shot: VideoUnit['shots'][number]; from: number; to: number }> {
+/** 그림 한 장으로 나눈 멀티샷이면 컷 수 (묶음이 아닐 때만) */
+export const innerCutsOf = (u: Pick<VideoUnit, 'shots' | 'plan' | 'groupId'>): number => (!u.groupId && u.shots.length === 1 && u.plan.innerCuts && u.plan.innerCuts > 1 ? u.plan.innerCuts : 0)
+
+/**
+ * 영상 안의 컷(비트)과 시간 (초) — 묶음은 컷 길이 비율로, 그림 한 장 멀티샷은 똑같이 나눈다. 흐름 글·프롬프트 ACTION TIMING 이 같은 값.
+ * inner = 그림 한 장 멀티샷의 몇 번째 컷 (0 = 그림 그대로인 첫 컷)
+ */
+export function unitBeats(u: Pick<VideoUnit, 'shots' | 'durationSec' | 'plan' | 'groupId'>): Array<{ shot: VideoUnit['shots'][number]; from: number; to: number; inner?: number }> {
+  const n = innerCutsOf(u)
+  const r1 = (x: number) => Math.round(x * 10) / 10
+  if (n) return Array.from({ length: n }, (_, k) => ({ shot: u.shots[0], from: r1((u.durationSec * k) / n), to: r1((u.durationSec * (k + 1)) / n), inner: k }))
   const total = u.shots.reduce((n, s) => n + (s.durationSec ?? 2.5), 0) || 1
   let t = 0
   return u.shots.map((s) => {
     const d = ((s.durationSec ?? 2.5) / total) * u.durationSec
-    const b = { shot: s, from: Math.round(t * 10) / 10, to: Math.round((t + d) * 10) / 10 }
+    const b = { shot: s, from: r1(t), to: r1(t + d) }
     t += d
     return b
   })
@@ -167,10 +193,14 @@ export function unitBeats(u: Pick<VideoUnit, 'shots' | 'durationSec'>): Array<{ 
 
 /** 자동 흐름 (한국어) — 형식 + 컷별 시간·내용. 사람이 고쳐 쓰면 plan.noteKo 에 그 글 전체가 남는다 */
 export function autoFlowKo(u: VideoUnit): string[] {
-  const lines = [`형식: ${u.format === 'single' ? '한 컷' : u.format === 'multishot' ? `멀티샷 ${u.shots.length}컷 — 한 영상 안에서 컷이 바뀜` : `한 테이크 — ${u.shots.length}컷을 끊김 없이 카메라가 이어 감`}`]
+  const n = innerCutsOf(u)
+  const lines = [
+    `형식: ${n ? `멀티샷 ${n}컷 — 그림 한 장(${u.shots[0].no})에서 시작, 다음 컷은 이 글대로 새 앵글` : u.format === 'single' ? '한 컷' : u.format === 'multishot' ? `멀티샷 ${u.shots.length}컷 — 한 영상 안에서 컷이 바뀜` : `한 테이크 — ${u.shots.length}컷을 끊김 없이 카메라가 이어 감`}`,
+  ]
   for (const b of unitBeats(u)) {
     const what = b.shot.dialogue[0]?.text ? `"${b.shot.dialogue[0].text}"` : b.shot.actionKo
-    lines.push(`${b.from.toFixed(1)}–${b.to.toFixed(1)}초  ${b.shot.no}  ${what || '—'}`)
+    if (b.inner) lines.push(`${b.from.toFixed(1)}–${b.to.toFixed(1)}초  ${String.fromCharCode(65 + b.inner)}컷  (샷 사이즈·앵글·무엇을 보여 줄지 쓰세요)`)
+    else lines.push(`${b.from.toFixed(1)}–${b.to.toFixed(1)}초  ${n ? `A컷 ${b.shot.no}` : b.shot.no}  ${what || '—'}`)
   }
   return lines
 }
@@ -180,7 +210,7 @@ export const flowTextKo = (u: VideoUnit) => u.plan.noteKo.trim() || autoFlowKo(u
 
 /** slotsEn 을 다시 써야 하는지 가르는 키 — 흐름·형식·길이·컷 내용이 바뀌면 달라진다 */
 export function videoSlotsKey(u: VideoUnit): string {
-  const src = JSON.stringify([flowTextKo(u), u.format, u.durationSec, u.plan.sound, u.shots.map((s) => [s.no, s.actionKo, s.dialogue, s.sizeCode, s.angle, s.cameraMove, s.fovDeg, s.characters, s.location, s.props])])
+  const src = JSON.stringify([flowTextKo(u), u.format, innerCutsOf(u), u.durationSec, u.plan.sound, u.shots.map((s) => [s.no, s.actionKo, s.dialogue, s.sizeCode, s.angle, s.cameraMove, s.fovDeg, s.characters, s.location, s.props])])
   let h = 0x811c9dc5
   for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 0x01000193)
   return (h >>> 0).toString(16) + ':' + src.length

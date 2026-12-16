@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, ChevronDown, ChevronRight, Clapperboard, Coins, Plus, X } from 'lucide-react'
-import { ASSET_VIEWS, VIDEO_GEN_READY, VIDEO_MODELS, autoFlowKo, sentUnits, videoUnits, type Asset, type Sequence, type VideoModel, type VideoUnit } from '@conti/domain'
+import { ASSET_VIEWS, VIDEO_GEN_READY, VIDEO_MODELS, autoFlowKo, innerCutsOf, sentUnits, videoUnits, type Asset, type Sequence, type VideoModel, type VideoUnit } from '@conti/domain'
 import { fileUrl } from '../data/adapters'
 import { useProject } from '../state/project'
 import { GROUP_COLORS } from '../components/Timeline'
@@ -337,7 +337,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate">
-                    <span className="mr-1.5 rounded bg-panel-2 px-1 text-[10.5px]">{FORMAT_LABEL[u.format]}</span>
+                    <span className="mr-1.5 rounded bg-panel-2 px-1 text-[10.5px]">{innerCutsOf(u) ? `멀티샷 ${innerCutsOf(u)}컷 · 그림 1장` : FORMAT_LABEL[u.format]}</span>
                     {anchor.actionKo || anchor.dialogue.map((d) => d.text).join(' / ') || '—'}
                   </div>
                   <div className="truncate text-[11px] text-muted" title={u.autoReason ? `${caps.label} — ${u.autoReason}` : caps.label}>
@@ -417,12 +417,35 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                     </div>
                     <AssetRefPicker assets={assets} chosen={u.plan.refs} onAdd={(file) => set(u, { refs: [...u.plan.refs, file] })} />
                   </div>
+                  {!u.groupId && (
+                    <>
+                      <span className="pt-1 text-muted" title="컷 하나를 영상 안에서 여러 컷으로 — 첫 컷은 이 그림 그대로, 다음 컷은 아래 흐름 글대로 새 앵글">그림 한 장으로</span>
+                      <div className="flex flex-wrap items-center gap-1.5" data-testid="inner-cuts">
+                        {[0, 2, 3, 4].map((n) => (
+                          <button
+                            key={n}
+                            data-inner-cuts={n}
+                            onClick={() => {
+                              if (n === innerCutsOf(u)) return
+                              // 고쳐 쓴 흐름이 있으면 새 컷 수로 다시 채울지 묻는다 (안 채우면 글은 그대로)
+                              const reset = u.plan.noteKo.trim() && window.confirm('흐름·연출 글을 새 컷 수에 맞게 다시 채울까요?\n\n[취소] = 지금 글은 그대로 두고 컷 수만 바꿈')
+                              set(u, { innerCuts: n || null, ...(reset ? { noteKo: '' } : {}) })
+                            }}
+                            className={`rounded-md border px-2 py-0.5 ${innerCutsOf(u) === n ? 'border-accent bg-accent/15' : 'border-line text-muted hover:text-ink'}`}
+                          >
+                            {n ? `멀티샷 ${n}컷` : '한 컷'}
+                          </button>
+                        ))}
+                        <span className="text-[11px] text-muted">{innerCutsOf(u) ? `첫 컷 = 이 그림, 나머지 ${innerCutsOf(u) - 1}컷은 아래 흐름 글에 쓴 대로 (앵글·사이즈·내용)` : '다음 컷들의 그림이 있으면 아래 [묶기] 로 이어 붙이세요'}</span>
+                      </div>
+                    </>
+                  )}
                   <span className="pt-1 text-muted" title="멀티샷·한 테이크로 묶거나 풀면 아래 흐름도 바뀝니다">묶기</span>
                   <div className="pt-0.5">
                     <GroupControls sequence={sequence} shotNo={u.shots[0].no} />
                   </div>
                   <span className="pt-1 text-muted">흐름 · 연출</span>
-                  <FlowEditor key={`${u.id}:${u.shots.length}:${u.format}`} unit={u} onSave={(noteKo) => set(u, { noteKo })} />
+                  <FlowEditor key={`${u.id}:${u.shots.length}:${u.format}:${innerCutsOf(u)}:${u.plan.noteKo ? 1 : 0}`} unit={u} onSave={(noteKo) => set(u, { noteKo })} />
                   <span />
                   <div>
                     <button

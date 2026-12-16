@@ -124,6 +124,24 @@ describe('video units', () => {
     expect(videoParams(k, '16:9')).toMatchObject({ duration: '3', mode: 'std' })
     // 묶음 영상이 "컷으로" 면 컷마다
     expect(videoUnits({ ...seq, groups: [{ ...seq.groups[0], video: 'cuts' }] } as never, '16:9')).toHaveLength(5)
+    // 그림 한 장으로 멀티샷 — 묶지 않은 컷에서만, 길이를 똑같이 나눈다
+    const { unitBeats, autoFlowKo, costParams } = await import('./video')
+    const solo = videoUnits({ ...seq, shots: seq.shots.map((x) => (x.id === '0010' ? { ...x, videoPlan: { innerCuts: 3, durationSec: 6 } } : x)) } as never, '16:9')[0]
+    expect(solo.format).toBe('multishot')
+    expect(solo.keyframes).toEqual(['0010.png'])
+    expect(unitBeats(solo).map((b) => [b.from, b.to, b.inner])).toEqual([[0, 2, 0], [2, 4, 1], [4, 6, 2]])
+    expect(autoFlowKo(solo)[0]).toMatch(/그림 한 장\(0010\)/)
+    expect(autoFlowKo(solo)[2]).toMatch(/B컷/)
+    // 길이를 안 정했으면 컷마다 2.5초쯤
+    const soloAuto = videoUnits({ ...seq, shots: seq.shots.map((x) => (x.id === '0010' ? { ...x, videoPlan: { innerCuts: 3 } } : x)) } as never, '16:9')[0]
+    expect(soloAuto.durationSec).toBe(8)
+    // 묶음 안의 컷엔 적용 안 됨
+    const grouped = videoUnits({ ...seq, shots: seq.shots.map((x) => (x.id === '0020' ? { ...x, videoPlan: { innerCuts: 3 } } : x)) } as never, '16:9')[1]
+    expect(unitBeats(grouped)).toHaveLength(3)
+    expect(unitBeats(grouped).every((b) => b.inner === undefined)).toBe(true)
+    // 견적은 omni_reference 를 뺀다
+    expect(costParams({ mode: 'omni_reference', duration: '5' })).toEqual({ duration: '5' })
+    expect(costParams({ mode: 'std' })).toEqual({ mode: 'std' })
     // 스토리보드에서 보낸 보드만 있는 컷 → 보드 그림이 시작 프레임
     const { sentUnits } = await import('./video')
     const sentSeq = { ...seq, shots: seq.shots.map((x) => (x.id === '0050' ? { ...x, toVideo: true } : x)) }

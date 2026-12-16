@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { createContiMcp, type JobView as McpJobView, type SpendKind, type SpendRequest } from '@conti/mcp'
 import { adapters, pickAvailable, runStructured, type AgentEvent, type AgentKind, type AgentSession } from '@conti/agents'
 import { ProjectStore, writeAtomic, exists, readText } from '@conti/core'
-import { KO_PAIRS, assetJobCount, flowTextKo, koState, unitBeats, videoSlotsKey, videoUnits, withKoSync, type KoPairEn } from '@conti/domain'
+import { KO_PAIRS, assetJobCount, costParams, flowTextKo, innerCutsOf, koState, unitBeats, videoSlotsKey, videoUnits, withKoSync, type KoPairEn } from '@conti/domain'
 import { EN_TO_KO_SCHEMA, KO_TO_EN_SCHEMA, MERGE_KO_EN_SCHEMA, enToKoPrompt, koToEnPrompt, mergeKoEnPrompt, promptInput, type EnToKoItem, type KoToEnItem, type MergeItem, JobService, ModelTable, RealCodexImage, RealHiggsfieldCli, analyzeConti, driftCheck, engineFor, expandNeighbors, planRequest, type JobEvent, type JobRecord, type RunAi } from '@conti/genengine'
 import type { KoChange } from '../shared/ipc'
 import type { AgentAvailability, AgentUiEvent, ChatMessage, JobView, SpendPreview, SpendRequestView, ThreadInfo } from '../shared/agent-ipc'
@@ -216,10 +216,12 @@ export class AgentHost {
       const run = await this.aiRunner()
       const blocks = todo.map((u) => {
         const beats = unitBeats(u)
+        const inner = innerCutsOf(u)
         return [
           `### UNIT ${u.id}`,
-          `format: ${u.format === 'single' ? 'single continuous take' : u.format === 'multishot' ? `controlled multi-shot, ${u.shots.length} shots with hard cuts` : `one continuous take through ${u.shots.length} beats`}; total ${u.durationSec}s; sound ${u.plan.sound ? 'on' : 'off'}`,
+          `format: ${inner ? `controlled multi-shot, ${inner} shots with hard cuts, made from ONE start image (shot A). Shots after A are new camera setups of the same scene and moment that you design from the flow notes — for each of them write in actionTimingEn its shot size, camera angle, diagonal field of view (one of 18°, 29°, 47°, 84°), one camera move, and the visible action` : u.format === 'single' ? 'single continuous take' : u.format === 'multishot' ? `controlled multi-shot, ${u.shots.length} shots with hard cuts` : `one continuous take through ${u.shots.length} beats`}; total ${u.durationSec}s; sound ${u.plan.sound ? 'on' : 'off'}`,
           ...beats.map((b, k) => {
+            if (b.inner) return `- shot ${String.fromCharCode(65 + k)} ${b.from.toFixed(1)}–${b.to.toFixed(1)}s | new angle of the same scene — design it from the flow notes`
             const x = b.shot as (typeof s.shots)[number]
             const who = (x.characters ?? []).map((t) => `${t} (${nameOf(t)})`).join(', ') || 'none'
             return `- shot ${String.fromCharCode(65 + k)} ${x.no} ${b.from.toFixed(1)}–${b.to.toFixed(1)}s | size ${x.sizeCode ?? '?'} | angle ${x.angle ?? '?'} | camera ${x.cameraMove ?? 'static'} | characters ${who} | location ${x.location ?? '?'} | props ${(x.props ?? []).join(', ') || 'none'} | action (Korean): ${x.actionKo || '—'}${x.dialogue?.length ? ` | dialogue: ${x.dialogue.map((d) => `${d.speaker}: "${d.text}"`).join(' / ')}` : ''}`
@@ -805,7 +807,7 @@ export class AgentHost {
       }
       const cli = credits.cli()
       const items: Array<{ model: string; count: number; each: number }> = []
-      for (const g of groups.values()) items.push({ model: g.model, count: g.count, each: (await cli.cost(g.model, g.params, g.prompt)).credits })
+      for (const g of groups.values()) items.push({ model: g.model, count: g.count, each: (await cli.cost(g.model, costParams(g.params), g.prompt)).credits })
       const total = Math.round(items.reduce((n, x) => n + x.each * x.count, 0) * 100) / 100
       const bal = (await credits.get()).credits
       view.estimate = { state: 'done', credits: total, balance: bal, items, note: codex ? `GPT(Codex) 엔진 ${codex}장은 Higgsfield 크레딧을 쓰지 않습니다` : undefined }

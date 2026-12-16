@@ -4,7 +4,7 @@ import { readFile, copyFile, mkdir, readdir, stat, writeFile } from 'node:fs/pro
 import { randomUUID } from 'node:crypto'
 import { ProjectStore, MdWatcher, readText, writeAtomic, sha256 } from '@conti/core'
 import { splitScenes, textToLines, seqIdFromSceneNumber, extractPdfLines, type SourceLine } from '@conti/screenplay'
-import { KO_PAIRS, VideoModel, VideoPlan, safeName, videoParams, videoUnits, sentUnits, withKoSync, type KoPairEn } from '@conti/domain'
+import { KO_PAIRS, VideoModel, VideoPlan, costParams, safeName, videoParams, videoUnits, sentUnits, withKoSync, type KoPairEn } from '@conti/domain'
 import type { KoToEnItem } from '@conti/genengine'
 import type { AssetPatch, ImportPick, ImportPreview, ImportSourceInfo, StoreChange } from '../shared/ipc'
 import { toolStatuses } from './diag'
@@ -282,7 +282,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
       const params = videoParams(u, aspect)
       const key = `${u.model}|${JSON.stringify(params)}`
       try {
-        if (!cache.has(key)) cache.set(key, (await cli.cost(u.model, params, `${u.shots.map((x) => x.actionKo).join(' ')}`.trim() || 'video shot')).credits)
+        if (!cache.has(key)) cache.set(key, (await cli.cost(u.model, costParams(params), `${u.shots.map((x) => x.actionKo).join(' ')}`.trim() || 'video shot')).credits)
         out.push({ id: u.id, credits: cache.get(key) })
       } catch (e) {
         out.push({ id: u.id, error: (e as Error).message.split('\n')[0] })

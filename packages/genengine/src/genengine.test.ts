@@ -725,6 +725,18 @@ describe('video stage (영상)', () => {
     r = await planRequest({ store, models }, 'video_generate', { seq: 'S41', units: ['0020', '0010'] }, 'pilot')
     expect(r.plans).toHaveLength(1)
     expect(r.rest).toMatchObject({ count: 1, args: { units: ['0010'] } })
+    // 그림 한 장으로 멀티샷 (묶지 않은 0010 하나 → 3컷): 시작 프레임 1장, A = 그림, B·C 는 ACTION TIMING 대로
+    const s10 = store.getSequence('S41')!.shots.find((x) => x.id === 'a')!
+    const rel10 = 'EP01/Image/S41/S41_0010_v1.png'
+    await writeFile(join(store.root, rel10), PNG)
+    const v10 = { id: 'iv-0010', n: 1, stage: 'image' as const, file: rel10, source: 'generated' as const, createdAt: 1 }
+    await store.updateShot('S41', 'a', { toVideo: true, videoPlan: { refs: [], sound: true, noteKo: '', innerCuts: 3, durationSec: 6 }, panels: [{ id: 'p-0010', index: 0, annotations: [], versions: { conti: [], image: [v10] } }], stages: { ...s10.stages, image: { status: 'review', currentVersionId: 'iv-0010' } } } as never)
+    r = await planRequest({ store, models }, 'video_generate', { seq: 'S41', units: ['0010'] }, 'approved')
+    const one = r.plans[0]
+    expect(one.refs.map((x) => x.role)).toEqual(['start'])
+    expect(one.prompt).toContain('CONTROLLED MULTI-SHOT SEQUENCE, 3 shots: Shot A 0.0–2.0s, Shot B 2.0–4.0s, Shot C 4.0–6.0s')
+    expect(one.prompt).toContain('Shot A is the start image itself; shots B, C are new camera setups')
+    expect(one.prompt).toContain('Later shots: each uses the diagonal field of view written for it in ACTION TIMING')
     // Cinematic Studio 는 아직 막는다
     await store.updateShot('S41', 'b', { videoPlan: { ...store.getSequence('S41')!.shots.find((x) => x.id === 'b')!.videoPlan!, model: 'cinematic_studio_3_0' } } as never)
     await expect(planRequest({ store, models }, 'video_generate', { seq: 'S41', units: ['0020'] }, 'approved')).rejects.toThrow(/아직 이 앱에서/)

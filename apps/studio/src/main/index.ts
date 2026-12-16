@@ -466,6 +466,8 @@ function createWindow(): BrowserWindow {
             const pv = await h.spendPreview(vreq.requestId)
             r.videoPreview = { count: pv.count, model: pv.items[0]?.model, target: pv.items[0]?.target, refs: pv.items[0]?.refs, heads: pv.items[0]?.prompt.split('\n\n').map((b) => b.split('\n')[0]), fakeScene: pv.items[0]?.prompt.includes('[fake] scene'), lint: pv.items[0]?.lint }
             r.slotsSaved = !!((await shot('0020')).videoPlan as { slotsEn?: unknown } | undefined)?.slotsEn
+            for (let i = 0; i < 40 && ['running', undefined].includes(h.spendList().find((x) => x.requestId === vreq!.requestId)?.estimate?.state); i++) await wait(250)
+            r.cardEstimate = h.spendList().find((x) => x.requestId === vreq!.requestId)?.estimate
             await snap('video-card')
             await h.spendDecide(vreq.requestId, 'approved')
             for (let i = 0; i < 150 && !['done', 'failed'].includes(h.spendList().find((x) => x.requestId === vreq!.requestId)?.status ?? ''); i++) await wait(300)
@@ -496,6 +498,19 @@ function createWindow(): BrowserWindow {
           if (req2) await h.spendDecide(req2.requestId, 'rejected')
           await js(`document.querySelector('[data-testid=video-note-open]')?.click()`)
           r.openedVideo = await until(`!!document.querySelector('[data-testid=video-view]')`, 3000)
+          // 그림 한 장으로 멀티샷 — 0050 하나를 3컷으로, 흐름에 B·C컷 자리, 예상 크레딧
+          await wait(500)
+          await js(`document.querySelector('[data-video-shot="0050"]')?.click()`)
+          await until(`!!document.querySelector('[data-testid=inner-cuts]')`, 3000)
+          await js(`document.querySelector('[data-inner-cuts="3"]').click()`)
+          await wait(900)
+          r.innerSaved = ((await shot('0050')).videoPlan as { innerCuts?: number } | undefined)?.innerCuts
+          r.innerFormat = await js(`document.querySelector('[data-video-unit="0050"]')?.dataset.format`)
+          r.innerFlow = await js(`document.querySelector('[data-testid=video-flow]')?.value`)
+          await snap('inner-cuts')
+          await js(`document.querySelector('[data-testid=video-estimate]').click()`)
+          await until(`/예상 [0-9.]+ 크레딧/.test(document.querySelector('[data-testid=video-estimate]')?.textContent ?? '')`, 8000)
+          r.estimateText = await js(`document.querySelector('[data-testid=video-estimate]')?.textContent`)
         } catch (e) {
           r.error = String((e as Error).stack ?? e)
         }

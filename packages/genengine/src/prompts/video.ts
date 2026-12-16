@@ -2,7 +2,7 @@
 // AI 가 흐름(한국어)을 옮긴 영문 섹션(plan.slotsEn: 장면·블로킹·시간대별 행동·물리·조명·소리)에
 // 코드가 아는 사실(레퍼런스 앵커 공식·LOCATION MAP·형식·대각 화각·카메라·스타일·대사 verbatim)을 붙인다.
 // 영상 규칙(CLAUDE.md 중재표): 렌즈는 대각 화각만(mm·브랜드 금지), 정체성은 @태그 앵커 공식, rule of thirds 안 씀, 화면비·길이는 파라미터.
-import { unitBeats, type Asset, type Project, type Sequence, type ShotSize, type VideoUnit } from '@conti/domain'
+import { innerCutsOf, unitBeats, type Asset, type Project, type Sequence, type ShotSize, type VideoUnit } from '@conti/domain'
 import { finalStyleLine } from './image'
 import { lintPrompt } from './lint'
 
@@ -71,7 +71,9 @@ export function buildVideoPrompt(i: VideoPromptInput): { text: string; warnings:
   const full = unit.shots.map((u) => sequence.shots.find((s) => s.id === u.id) ?? (u as unknown as Sequence['shots'][number]))
   const byTag = new Map(i.assets.map((a) => [a.tag, a]))
   const beats = unitBeats(unit)
-  const multi = unit.shots.length > 1
+  // 그림 한 장 멀티샷: 컷 하나(A = 그림 그대로) + 새 앵글 B, C… (흐름 글대로)
+  const inner = innerCutsOf(unit)
+  const multi = unit.shots.length > 1 || inner > 1
   const letter = (k: number) => String.fromCharCode(65 + k)
   const sections: Array<[string, string]> = []
   const slots = i.slots ?? {}
@@ -118,14 +120,24 @@ export function buildVideoPrompt(i: VideoPromptInput): { text: string; warnings:
   else
     sections.push([
       'FORMAT MODE',
-      `CONTROLLED MULTI-SHOT SEQUENCE, ${unit.shots.length} shots: ${beats.map((b, k) => `Shot ${letter(k)} ${b.from.toFixed(1)}–${b.to.toFixed(1)}s`).join(', ')}. HARD CUTS only at ${beats
+      `CONTROLLED MULTI-SHOT SEQUENCE, ${beats.length} shots: ${beats.map((b, k) => `Shot ${letter(k)} ${b.from.toFixed(1)}–${b.to.toFixed(1)}s`).join(', ')}. HARD CUTS only at ${beats
         .slice(1)
         .map((b) => `${b.from.toFixed(1)}s`)
         .join(', ')}; no fade, crossfade or dissolve. Every cut keeps the same characters, geography, screen direction, gaze lines, lighting direction and prop states.`,
     ])
 
-  // OPTICS + CAMERA — 컷마다 (한 테이크는 첫 화각으로 고정)
-  if (!multi || unit.format === 'oneTake') {
+  if (inner) {
+    const fmt = sections[sections.length - 1]
+    fmt[1] += ` Shot A is the start image itself; shots ${beats
+      .slice(1)
+      .map((_, k) => letter(k + 1))
+      .join(', ')} are new camera setups of the same scene and moment, as written in ACTION TIMING.`
+  }
+  // OPTICS + CAMERA — 컷마다 (한 테이크는 첫 화각으로 고정). 그림 한 장 멀티샷은 A 만 샷 값, 나머지는 ACTION TIMING 에 컷마다
+  if (inner) {
+    sections.push(['OPTICS', `Shot A: ${fovLine(first?.fovDeg, first?.sizeCode)}\nLater shots: each uses the diagonal field of view written for it in ACTION TIMING; the lens changes only at a hard cut.`])
+    sections.push(['CAMERA', `Shot A: ${first?.sizeCode ? `${SIZE_EN[first.sizeCode as ShotSize] ?? first.sizeCode}, ` : ''}${clean(first?.angle) || 'eye level'}. ${cameraLine(first?.cameraMove)}\nLater shots: size, angle and move as written for each in ACTION TIMING, one move per shot.`])
+  } else if (!multi || unit.format === 'oneTake') {
     sections.push(['OPTICS', fovLine(first?.fovDeg, first?.sizeCode)])
     sections.push(['CAMERA', [first?.sizeCode ? `${SIZE_EN[first.sizeCode as ShotSize] ?? first.sizeCode}, ${clean(first.angle) || 'eye level'}.` : '', cameraLine(first?.cameraMove)].filter(Boolean).join(' ')])
   } else {
@@ -137,7 +149,8 @@ export function buildVideoPrompt(i: VideoPromptInput): { text: string; warnings:
   }
 
   // ACTION TIMING — AI 가 쓴 시간대별 행동, 없으면 컷별 영문 묘사로
-  const fallbackTiming = beats.map((b, k) => `${b.from.toFixed(1)}s to ${b.to.toFixed(1)}s${multi ? ` (Shot ${letter(k)})` : ''}: ${clean(full[k]?.promptSlots?.actionStateEn) || clean(b.shot.actionKo)}`).join('\n')
+  const shotOf = (k: number) => (inner ? full[0] : full[k])
+  const fallbackTiming = beats.map((b, k) => `${b.from.toFixed(1)}s to ${b.to.toFixed(1)}s${multi ? ` (Shot ${letter(k)})` : ''}: ${clean(shotOf(k)?.promptSlots?.actionStateEn) || clean(b.shot.actionKo)}`).join('\n')
   sections.push(['ACTION TIMING', clean(slots.actionTimingEn) ? (slots.actionTimingEn ?? '').trim() : fallbackTiming])
   sections.push(['PHYSICS', clean(slots.physicsEn) || 'Real weight, inertia and ground contact for every body and vehicle; cloth and hair follow motion with natural delay.'])
   sections.push(['LIGHTING', clean(slots.lightingEn)])
@@ -148,10 +161,11 @@ export function buildVideoPrompt(i: VideoPromptInput): { text: string; warnings:
   if (!unit.plan.sound) audio.push('No dialogue.')
   else {
     beats.forEach((b, k) => {
+      if (b.inner) return // 그림 한 장 멀티샷 — 대사는 한 번만 (A 컷 시각)
       for (const d of b.shot.dialogue ?? []) {
         if (!clean(d.text)) continue
         const who = clean(d.speaker)
-        const tag = (who && (full[k]?.characters ?? []).find((t) => (byTag.get(t)?.nameKo ?? '').includes(who) || t.includes(who))) || who || 'the speaker'
+        const tag = (who && (shotOf(k)?.characters ?? []).find((t) => (byTag.get(t)?.nameKo ?? '').includes(who) || t.includes(who))) || who || 'the speaker'
         const voice = clean(byTag.get(tag)?.voiceEn)
         audio.push(`${b.from.toFixed(1)}s, ${tag} speaks in Korean, exactly: "${clean(d.text)}"${voice ? ` — voice: ${sentence(voice)}` : ''}`)
       }

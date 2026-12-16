@@ -59,8 +59,13 @@ if (g1 === 'account' && g2 === 'status') {
     process.stderr.write(`Error: No model with job_type "${model}".\n`)
     process.exit(4)
   }
+  // 실제 서버처럼: omni_reference 는 미디어가 없으면 견적도 거절 (2026-12-16 실측)
+  if (params.mode === 'omni_reference' && !refs.length && !params['start-image'] && !params['end-image']) {
+    process.stderr.write("Error: mode 'omni_reference' requires at least one reference media item\n")
+    process.exit(4)
+  }
   if (g2 === 'cost') {
-    out({ credits: 0.25 })
+    out({ credits: /^(kling|seedance)/.test(model) ? 8.75 : 0.25 })
   } else {
     if (process.env.FAKE_HF_FAIL === 'create') {
       process.stderr.write('Error: Invalid values: quality=ultra (allowed: low,medium,high,xhigh,max)\n')
