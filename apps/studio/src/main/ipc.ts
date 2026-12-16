@@ -262,6 +262,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
     const err = await requireHost().fillVideoSlots(seq, [anchorNo])
     if (err) throw new Error(`영문으로 옮기지 못했습니다 — ${err}`)
   })
+  ipcMain.handle('sequence:videoSlotEdit', (_e, seq: string, anchorNo: string, section: string, lang: 'ko' | 'en', text: string) => requireHost().videoSlotEdit(seq, anchorNo, section as never, lang, text))
   ipcMain.handle('sequence:videoPromptPreview', (_e, seq: string, anchorNo: string) => requireHost().videoPromptPreview(seq, anchorNo))
   ipcMain.handle('sequence:setVideoPlan', async (_e, seq: string, shotId: string, patch: Record<string, unknown>) => {
     const s = requireStore()

@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, ChevronDown, ChevronRight, Clapperboard, Code2, Coins, Loader2, Plus, X } from 'lucide-react'
-import { ASSET_VIEWS, VIDEO_GEN_READY, VIDEO_MODELS, autoFlowKo, innerCutsOf, videoSlotsKey, sentUnits, videoUnits, type Asset, type Sequence, type VideoModel, type VideoUnit } from '@conti/domain'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, ChevronDown, ChevronRight, Clapperboard, Code2, Coins, Loader2, Pencil, Plus, X } from 'lucide-react'
+import { ASSET_VIEWS, VIDEO_GEN_READY, VIDEO_MODELS, VIDEO_SLOT_SECTIONS, autoFlowKo, innerCutsOf, videoSlotsKey, sentUnits, videoUnits, type Asset, type Sequence, type VideoModel, type VideoUnit } from '@conti/domain'
 import { fileUrl } from '../data/adapters'
 import { useProject } from '../state/project'
 import { GROUP_COLORS } from '../components/Timeline'
 import GroupControls from '../components/GroupControls'
 import SplitPane from '../components/SplitPane'
+import { InlineEdit } from '../components/AssetKoView'
 
 const FORMAT_LABEL = { single: '컷', multishot: '멀티샷', oneTake: '한 테이크' } as const
 const STATUS_LABEL: Record<string, string> = { none: '아직 없음', queued: '대기', running: '생성 중', review: '확인 필요', done: '완료', stale: '재생성 필요', failed: '실패' }
@@ -81,110 +82,79 @@ function AssetRefPicker({ assets, chosen, onAdd }: { assets: Asset[]; chosen: st
   )
 }
 
-/** 내용만큼 늘어나는 글상자 — 안쪽 스크롤 없이 전부 보이게 (길면 목록이 스크롤된다) */
-function AutoText({ value, onChange, onCommit, testid, minRows = 3, mono, readOnly }: { value: string; onChange: (v: string) => void; onCommit: () => void; testid?: string; minRows?: number; mono?: boolean; readOnly?: boolean }) {
-  const ref = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${el.scrollHeight + 2}px`
-  }, [value])
-  return (
-    <textarea
-      ref={ref}
-      data-testid={testid}
-      value={value}
-      rows={minRows}
-      readOnly={readOnly}
-      onChange={(e) => onChange(e.target.value)}
-      onBlur={onCommit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault()
-          onCommit()
-        }
-      }}
-      className={`w-full resize-y overflow-hidden rounded border border-line bg-bg px-2 py-1.5 leading-relaxed outline-none focus:border-accent ${mono ? 'font-mono text-[11px]' : 'text-[12px]'} ${readOnly ? 'opacity-50' : ''}`}
-    />
-  )
-}
-
-const SLOT_FIELDS = [
-  ['sceneEn', '장면'],
-  ['blockingEn', '첫 프레임·블로킹'],
-  ['actionTimingEn', '시간대별 행동'],
-  ['physicsEn', '물리'],
-  ['lightingEn', '조명'],
-  ['audioEn', '소리'],
-] as const
-type SlotKey = (typeof SLOT_FIELDS)[number][0]
-
 /**
- * 흐름·연출 — [KR] 한글 글(고쳐 쓰면 그 글이 영상 프롬프트의 바탕) / [EN] 그 글을 AI 가 옮긴 영문 섹션(고칠 수 있음) / [프롬프트 보기] 실제로 넘어갈 전체.
- * 한글을 고치면 영문은 [EN] 을 열거나 생성할 때 다시 쓴다. [자동 흐름으로] = 고친 글을 버리고 지금 묶음·컷 길이로 다시 채움.
+ * 영상 프롬프트 — 에셋 카드처럼 칸마다 한글로 보여 주고 [✎ 수정]·[KR/EN].
+ * 맨 위 "흐름·연출" 은 감독이 쓰는 원본(한글). AI 가 그 글로 아래 섹션(장면·블로킹·시간대별 행동·물리·조명·소리)의 영문과 한국어를 쓴다.
+ * 섹션 한글을 고치면 AI 가 그 섹션 영문을 다시 쓰고, 영문을 고치면 한국어를 다시 옮긴다. [프롬프트 전체 보기] = 실제로 넘어갈 전체(앱이 채우는 앵커·화각·스타일·대사 포함).
  */
 function FlowPanel({ seq, unit, onSave }: { seq: string; unit: VideoUnit; onSave: (patch: Record<string, unknown>) => Promise<void> }) {
-  const [lang, setLang] = useState<'ko' | 'en'>('ko')
+  const [langs, setLangs] = useState<Record<string, 'ko' | 'en'>>({})
+  const [editing, setEditing] = useState<string | null>(null)
+  const [busy, setBusy] = useState<Record<string, string>>({})
+  const [msg, setMsg] = useState<string | null>(null)
+  const [fillErr, setFillErr] = useState<string | null>(null)
   const [showPrompt, setShowPrompt] = useState(false)
+  const [promptLang, setPromptLang] = useState<'ko' | 'en'>('ko')
   const [preview, setPreview] = useState<{ prompt: string; model: string; refs: string[]; lint: string[]; notes: string[] } | null>(null)
   const [previewErr, setPreviewErr] = useState<string | null>(null)
   const [ko, setKo] = useState<Record<string, string>>({})
-  const [busy, setBusy] = useState<string | null>(null)
-  const [msg, setMsg] = useState<string | null>(null)
   const auto = autoFlowKo(unit).join('\n')
   const saved = unit.plan.noteKo.trim()
-  const custom = !!saved
-  // 한글 글 — 묶음·컷 수가 바뀌면 새로 채운다
-  const shape = `${unit.id}:${unit.shots.length}:${unit.format}:${innerCutsOf(unit)}`
-  const [text, setText] = useState(saved || auto)
-  useEffect(() => setText(saved || auto), [shape]) // eslint-disable-line react-hooks/exhaustive-deps
-  const missing = custom ? unit.shots.map((s) => s.no).filter((no) => !text.includes(no)) : []
+  const flow = saved || auto
+  const missing = saved ? unit.shots.map((s) => s.no).filter((no) => !saved.includes(no)) : []
   const slots = unit.plan.slotsEn
-  const fresh = !!slots && slots.key === videoSlotsKey(unit)
-  const [en, setEn] = useState<Record<SlotKey, string>>({ sceneEn: '', blockingEn: '', actionTimingEn: '', physicsEn: '', lightingEn: '', audioEn: '' })
-  useEffect(() => {
-    if (slots) setEn({ sceneEn: slots.sceneEn, blockingEn: slots.blockingEn, actionTimingEn: slots.actionTimingEn, physicsEn: slots.physicsEn, lightingEn: slots.lightingEn, audioEn: slots.audioEn })
-  }, [slots?.key, slots?.sceneEn, slots?.blockingEn, slots?.actionTimingEn, slots?.physicsEn, slots?.lightingEn, slots?.audioEn]) // eslint-disable-line react-hooks/exhaustive-deps
+  const key = videoSlotsKey(unit)
+  const fresh = !!slots && slots.key === key
+  const filling = busy.fill != null
+  const anchorNo = unit.shots[0].no
 
-  const run = async (key: string, f: () => Promise<unknown>, done: string) => {
-    setBusy(key)
+  const work = async (k: string, label: string, f: () => Promise<unknown>, done?: string) => {
+    setBusy((b) => ({ ...b, [k]: label }))
     setMsg(null)
     try {
       await f()
-      setMsg(done)
+      if (done) setMsg(done)
+      return true
     } catch (e) {
       setMsg(clean(e))
+      return false
     } finally {
-      setBusy(null)
+      setBusy((b) => {
+        const { [k]: _, ...rest } = b
+        return rest
+      })
     }
   }
-  const commitKo = () => {
-    const v = text.trim()
-    const next = v === auto.trim() ? '' : v
-    if (next === saved) return
-    void run('ko', () => onSave({ noteKo: next }), '저장했습니다 — 영문은 [EN] 을 열거나 영상을 만들 때 이 글로 다시 씁니다')
+  // 흐름이 바뀌었거나 섹션이 없으면 AI 가 다시 쓴다 (같은 흐름이면 한 번만)
+  const fill = async () => {
+    setFillErr(null)
+    setBusy((b) => ({ ...b, fill: 'AI 가 흐름으로 섹션을 쓰는 중…' }))
+    try {
+      await window.conti.api.sequence.videoSlots(seq, anchorNo)
+    } catch (e) {
+      setFillErr(clean(e))
+    } finally {
+      setBusy((b) => {
+        const { fill: _, ...rest } = b
+        return rest
+      })
+    }
   }
-  const translate = () => run('en', () => window.conti.api.sequence.videoSlots(seq, unit.shots[0].no), '한글 흐름을 영문으로 옮겼습니다')
-  // EN 을 열 때 영문이 없거나 예전 글 기준이면 바로 옮긴다 (AI 텍스트 1회)
+  const tried = useRef('')
   useEffect(() => {
-    if (lang === 'en' && !fresh && !busy) void translate()
-  }, [lang, fresh]) // eslint-disable-line react-hooks/exhaustive-deps
-  // 예전 글 기준 영문은 고치지 못하게 — 다시 옮기는 중에 고치면 새 영문을 덮어쓴다
-  const enEditable = fresh && busy !== 'en'
-  const commitEn = (k: SlotKey) => {
-    if (!slots || !enEditable || en[k] === slots[k]) return
-    void run(k, () => onSave({ slotsEn: { ...slots, [k]: en[k] } }), '영문을 저장했습니다 — 한글 흐름을 다시 고치기 전까지 이 영문이 그대로 들어갑니다')
-  }
+    if (fresh || tried.current === key) return
+    tried.current = key
+    void fill()
+  }, [fresh, key]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 프롬프트 보기 — 설정이 바뀔 때마다 다시 (무료)
+  // 프롬프트 전체 보기 — 설정이 바뀔 때마다 다시 (무료)
   const planKey = JSON.stringify([unit.plan, unit.format, unit.durationSec, unit.model, unit.shots.map((s) => s.id)])
   useEffect(() => {
     if (!showPrompt) return
     let live = true
     setPreviewErr(null)
     window.conti.api.sequence
-      .videoPromptPreview(seq, unit.shots[0].no)
+      .videoPromptPreview(seq, anchorNo)
       .then((p) => live && setPreview(p))
       .catch((e) => live && (setPreview(null), setPreviewErr(clean(e))))
     return () => {
@@ -192,7 +162,7 @@ function FlowPanel({ seq, unit, onSave }: { seq: string; unit: VideoUnit; onSave
     }
   }, [showPrompt, planKey, seq]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!showPrompt || lang !== 'ko' || !preview || ko[preview.prompt]) return
+    if (!showPrompt || promptLang !== 'ko' || !preview || ko[preview.prompt]) return
     let live = true
     const t = preview.prompt
     window.conti.api.sequence
@@ -202,88 +172,160 @@ function FlowPanel({ seq, unit, onSave }: { seq: string; unit: VideoUnit; onSave
     return () => {
       live = false
     }
-  }, [showPrompt, lang, preview]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showPrompt, promptLang, preview]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const chip = 'flex items-center gap-0.5 rounded border border-line px-1 text-[9.5px] text-muted hover:border-accent/60 hover:text-ink disabled:opacity-40'
   return (
     <div className="flex flex-col gap-1.5" data-testid="video-flow-panel">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex rounded-md border border-line p-0.5 text-[11px]">
-          {(['ko', 'en'] as const).map((l) => (
-            <button key={l} data-testid={`flow-lang-${l}`} onClick={() => setLang(l)} className={`rounded px-2 py-0.5 ${lang === l ? 'bg-accent text-white' : 'text-muted hover:text-ink'}`}>
-              {l === 'ko' ? 'KR' : 'EN'}
-            </button>
-          ))}
+      <dl className="space-y-2.5 rounded border border-line/60 bg-bg/60 p-2 text-[11px]">
+        {/* 흐름·연출 — 원본 (한글) */}
+        <div data-flow-row="flow">
+          <dt className="flex items-center justify-between gap-2 text-[10px] text-muted">
+            <span>흐름·연출 {saved ? '· 고쳐 쓴 글' : '· 자동'}</span>
+            <span className="flex items-center gap-1">
+              {editing !== 'flow' && (
+                <button data-testid="edit-flow" onClick={() => setEditing('flow')} className={chip} title="고치면 AI 가 아래 섹션을 이 글대로 다시 씁니다">
+                  <Pencil size={9} /> 수정
+                </button>
+              )}
+              {saved && editing !== 'flow' && (
+                <button data-testid="video-flow-reset" onClick={() => void work('flow', '되돌리는 중', () => onSave({ noteKo: '' }), '자동 흐름으로 되돌렸습니다')} className={chip}>
+                  자동 흐름으로
+                </button>
+              )}
+            </span>
+          </dt>
+          {editing === 'flow' ? (
+            <InlineEdit
+              value={flow}
+              testid="video-flow"
+              onCancel={() => setEditing(null)}
+              onCommit={(v) => {
+                setEditing(null)
+                const t = v.trim()
+                const next = t === auto.trim() ? '' : t
+                if (next !== saved) void work('flow', '저장 중', () => onSave({ noteKo: next }), '흐름을 저장했습니다 — 아래 섹션을 이 글로 다시 씁니다')
+              }}
+            />
+          ) : (
+            <dd data-testid="video-flow-text" onClick={() => setEditing('flow')} title="눌러서 고치기" className="-mx-1 cursor-text whitespace-pre-wrap rounded px-1 text-[11.5px] leading-relaxed text-ink/85 hover:bg-panel-2/60">
+              {flow}
+            </dd>
+          )}
+          {missing.length > 0 && <div data-testid="video-flow-missing" className="mt-0.5 text-[10.5px] text-amber-300">묶음이 바뀌어 흐름에 {missing.join(', ')} 이(가) 없습니다 — 글에 넣거나 [자동 흐름으로]</div>}
         </div>
+
+        {(filling || fillErr || (!fresh && slots)) && (
+          <div className={`flex items-center gap-2 text-[10.5px] ${fillErr ? 'text-amber-300' : 'text-muted'}`} data-testid="flow-fill-status">
+            {filling ? (
+              <>
+                <Loader2 size={11} className="animate-spin" /> {busy.fill}
+              </>
+            ) : fillErr ? (
+              <>
+                {fillErr}
+                <button data-testid="flow-translate" onClick={() => void fill()} className={chip}>
+                  다시 쓰기
+                </button>
+              </>
+            ) : (
+              <>
+                흐름이 바뀌어 아래는 예전 글 기준입니다
+                <button data-testid="flow-translate" onClick={() => void fill()} className={chip}>
+                  다시 쓰기
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* AI 가 쓴 섹션 — 한글로 보이고 [KR/EN] 으로 실제 영문 */}
+        {VIDEO_SLOT_SECTIONS.map(([k, label]) => {
+          if (!slots) return null
+          const l = langs[k] ?? 'ko'
+          const enV = slots[`${k}En`]
+          const koV = slots[`${k}Ko`]
+          const value = l === 'ko' ? koV || enV : enV
+          const b = busy[k]
+          const id = `${k}:${l}`
+          const locked = !fresh || filling
+          return (
+            <div key={k} data-flow-row={k} className={locked ? 'opacity-60' : ''}>
+              <dt className="flex items-center justify-between gap-2 text-[10px] text-muted">
+                <span>{label}</span>
+                <span className="flex items-center gap-1">
+                  {!b && editing !== id && (
+                    <button data-testid={`edit-video-${k}`} disabled={locked} onClick={() => setEditing(id)} className={chip} title={l === 'ko' ? '한글을 고치면 AI 가 영문을 다시 씁니다' : '영문(실제로 넘어가는 문장)을 직접 고칩니다'}>
+                      <Pencil size={9} /> 수정
+                    </button>
+                  )}
+                  <button
+                    data-testid={`lang-video-${k}`}
+                    onClick={() => {
+                      setEditing(null)
+                      setLangs((x) => ({ ...x, [k]: l === 'ko' ? 'en' : 'ko' }))
+                    }}
+                    className={`rounded border px-1 font-mono text-[9.5px] ${l === 'en' ? 'border-accent/60 text-accent' : 'border-line text-muted hover:text-ink'}`}
+                    title={l === 'ko' ? '눌러서 실제로 넘어가는 영문 보기' : '눌러서 한글 보기'}
+                  >
+                    {l === 'ko' ? 'KR' : 'EN'}
+                  </button>
+                </span>
+              </dt>
+              {editing === id ? (
+                <InlineEdit
+                  value={value}
+                  mono={l === 'en'}
+                  testid={`inline-video-${k}`}
+                  onCancel={() => setEditing(null)}
+                  onCommit={(v) => {
+                    setEditing(null)
+                    if (!v.trim() || v.trim() === value.trim()) return
+                    void work(k, l === 'ko' ? 'AI 가 영문으로 옮기는 중…' : '한국어로 옮기는 중…', () => window.conti.api.sequence.videoSlotEdit(seq, anchorNo, k, l, v), l === 'ko' ? `${label}: 영문을 다시 썼습니다 — KR 버튼을 누르면 영문이 보입니다` : `${label}: 영문을 저장했습니다`)
+                  }}
+                />
+              ) : (
+                <dd
+                  data-testid={`text-video-${k}`}
+                  data-lang={l}
+                  onClick={() => !b && !locked && setEditing(id)}
+                  className={`-mx-1 whitespace-pre-wrap rounded px-1 leading-relaxed ${locked ? '' : 'cursor-text hover:bg-panel-2/60'} ${l === 'en' ? 'font-mono text-[10.5px] text-ink/75' : 'text-[11.5px] text-ink/85'}`}
+                >
+                  {b ? <span className="text-accent">{b}</span> : value || <span className="text-muted">—</span>}
+                  {!b && l === 'ko' && !koV && enV && <span className="ml-1 text-[10px] text-muted">(한국어 없음 — 영문)</span>}
+                </dd>
+              )}
+            </div>
+          )
+        })}
+      </dl>
+      <div className="flex flex-wrap items-center gap-2">
         <button data-testid="flow-prompt-toggle" onClick={() => setShowPrompt((v) => !v)} className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] ${showPrompt ? 'border-accent text-ink' : 'border-line text-muted hover:text-ink'}`}>
-          <Code2 size={11} /> 프롬프트 보기
+          <Code2 size={11} /> 프롬프트 전체 보기
         </button>
-        {busy && <Loader2 size={12} className="animate-spin text-muted" />}
         {msg && (
           <span data-testid="flow-msg" className="min-w-0 flex-1 truncate text-[11px] text-accent" title={msg}>
             {msg}
           </span>
         )}
       </div>
-
-      {lang === 'ko' ? (
-        <>
-          <AutoText testid="video-flow" value={text} onChange={setText} onCommit={commitKo} minRows={4} />
-          {missing.length > 0 && (
-            <div data-testid="video-flow-missing" className="text-[10.5px] text-amber-300">
-              묶음이 바뀌어 흐름에 {missing.join(', ')} 이(가) 없습니다 — 글에 넣거나 [자동 흐름으로] 다시 채우세요
-            </div>
-          )}
-          <div className="flex items-center gap-2 text-[10.5px] text-muted">
-            <span>{custom ? '고쳐 쓴 흐름 — 영상 프롬프트를 이 글대로 씁니다' : '자동 흐름 — 고쳐 쓰면(카메라·연기·소리 등) 그대로 반영됩니다'} · 칸 밖을 누르거나 ⌘Enter 로 저장</span>
-            {custom && (
-              <button
-                data-testid="video-flow-reset"
-                onClick={() => {
-                  setText(auto)
-                  void run('ko', () => onSave({ noteKo: '' }), '자동 흐름으로 되돌렸습니다')
-                }}
-                className="rounded border border-line px-1.5 py-0.5 hover:text-ink"
-              >
-                자동 흐름으로
-              </button>
-            )}
-          </div>
-        </>
-      ) : (
-        <div data-testid="video-flow-en" className="flex flex-col gap-1.5">
-          {!slots || !fresh ? (
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-amber-300">
-              <span>{!slots ? '아직 영문이 없습니다' : '한글 흐름이 바뀌어 아래 영문은 예전 글 기준입니다'} — {busy === 'en' ? 'AI 가 옮기는 중…' : '옮기면 영상 프롬프트에 이 영문이 들어갑니다'}</span>
-              <button data-testid="flow-translate" disabled={!!busy} onClick={() => void translate()} className="rounded border border-line px-1.5 py-0.5 text-muted hover:text-ink disabled:opacity-50">
-                {slots ? '다시 옮기기' : '영문으로 옮기기'}
-              </button>
-            </div>
-          ) : (
-            <div className="text-[10.5px] text-muted">한글 흐름을 AI 가 옮긴 영문입니다 — 고칠 수 있고, 고친 영문은 한글 흐름을 다시 고치기 전까지 그대로 들어갑니다. 인물 앵커·화각·카메라·스타일·대사는 앱이 채웁니다 ([프롬프트 보기])</div>
-          )}
-          {slots &&
-            SLOT_FIELDS.map(([k, label]) => (
-              <div key={k} className="grid grid-cols-[88px_1fr] items-start gap-2">
-                <span className="pt-1 text-[10.5px] text-muted">{label}</span>
-                <AutoText testid={`flow-en-${k}`} value={en[k]} onChange={(v) => setEn((m) => ({ ...m, [k]: v }))} onCommit={() => commitEn(k)} minRows={1} mono readOnly={!enEditable} />
-              </div>
-            ))}
-        </div>
-      )}
-
       {showPrompt && (
         <div data-testid="flow-prompt" className="space-y-1.5 rounded border border-line bg-panel p-2">
           {!preview && !previewErr && <div className="text-[11px] text-muted">불러오는 중…</div>}
           {previewErr && <div className="text-[11px] text-red-300">{previewErr}</div>}
           {preview && (
             <>
-              <div className="text-[10.5px] text-muted">
-                {VIDEO_MODELS[preview.model as VideoModel]?.label ?? preview.model} · 이미지: {preview.refs.join(', ') || '없음'}
-                {!fresh && <span className="text-amber-300"> · 흐름 영문이 아직 없거나 예전 글 기준 — 만들 때 다시 옮깁니다</span>}
+              <div className="flex items-center justify-between gap-2 text-[10.5px] text-muted">
+                <span>
+                  {VIDEO_MODELS[preview.model as VideoModel]?.label ?? preview.model} · 이미지: {preview.refs.join(', ') || '없음'}
+                </span>
+                <button data-testid="flow-prompt-lang" onClick={() => setPromptLang((x) => (x === 'ko' ? 'en' : 'ko'))} className={`rounded border px-1 font-mono text-[9.5px] ${promptLang === 'en' ? 'border-accent/60 text-accent' : 'border-line text-muted hover:text-ink'}`}>
+                  {promptLang === 'ko' ? 'KR' : 'EN'}
+                </button>
               </div>
-              {lang === 'ko' && <div className="text-[10.5px] text-amber-400/90">한국어 번역 — 보기용입니다. 실제로 넘어가는 건 영문(EN)입니다</div>}
+              {promptLang === 'ko' && <div className="text-[10.5px] text-amber-400/90">한국어 번역 — 보기용입니다. 실제로 넘어가는 건 영문(EN)입니다</div>}
               <pre data-testid="flow-prompt-text" className="max-h-[420px] overflow-y-auto whitespace-pre-wrap font-mono text-[11px] text-ink/85">
-                {lang === 'en' ? preview.prompt : (ko[preview.prompt] ?? '한국어로 옮기는 중…')}
+                {promptLang === 'en' ? preview.prompt : (ko[preview.prompt] ?? '한국어로 옮기는 중…')}
               </pre>
               {preview.lint.length > 0 && (
                 <ul className="text-[10.5px] text-amber-300">
@@ -614,7 +656,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                   <div className="pt-0.5">
                     <GroupControls sequence={sequence} shotNo={u.shots[0].no} />
                   </div>
-                  <span className="pt-1 text-muted">흐름 · 연출</span>
+                  <span className="pt-1 text-muted">영상 프롬프트</span>
                   <FlowPanel seq={sequence.seq} unit={u} onSave={(patch) => window.conti.api.sequence.setVideoPlan(sequence.seq, u.id, patch)} />
                   <span />
                   <div>

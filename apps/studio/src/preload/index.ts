@@ -36,6 +36,7 @@ const api: Api = {
     promptToKo: (en) => invoke('sequence:promptToKo', en),
     videoEstimate: (seq) => invoke('sequence:videoEstimate', seq),
     videoSlots: (seq, anchorNo) => invoke('sequence:videoSlots', seq, anchorNo),
+    videoSlotEdit: (seq, anchorNo, section, lang, text) => invoke('sequence:videoSlotEdit', seq, anchorNo, section, lang, text),
     videoPromptPreview: (seq, anchorNo) => invoke('sequence:videoPromptPreview', seq, anchorNo),
     updateGroup: (seq, groupId, patch) => invoke('sequence:updateGroup', seq, groupId, patch),
     ungroup: (seq, groupId) => invoke('sequence:ungroup', seq, groupId),

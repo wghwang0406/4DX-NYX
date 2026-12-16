@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { createContiMcp, type JobView as McpJobView, type SpendKind, type SpendRequest } from '@conti/mcp'
 import { adapters, pickAvailable, runStructured, type AgentEvent, type AgentKind, type AgentSession } from '@conti/agents'
 import { ProjectStore, writeAtomic, exists, readText } from '@conti/core'
-import { KO_PAIRS, assetJobCount, costParams, flowTextKo, innerCutsOf, koState, unitBeats, videoSlotsKey, videoUnits, withKoSync, type KoPairEn } from '@conti/domain'
+import { KO_PAIRS, VIDEO_SLOT_SECTIONS, assetJobCount, costParams, flowTextKo, innerCutsOf, type VideoPlan, type VideoSlotSection, koState, unitBeats, videoSlotsKey, videoUnits, withKoSync, type KoPairEn } from '@conti/domain'
 import { EN_TO_KO_SCHEMA, KO_TO_EN_SCHEMA, MERGE_KO_EN_SCHEMA, enToKoPrompt, koToEnPrompt, mergeKoEnPrompt, promptInput, type EnToKoItem, type KoToEnItem, type MergeItem, JobService, ModelTable, RealCodexImage, RealHiggsfieldCli, analyzeConti, driftCheck, engineFor, expandNeighbors, planRequest, type JobEvent, type JobRecord, type RunAi } from '@conti/genengine'
 import type { KoChange } from '../shared/ipc'
 import type { AgentAvailability, AgentUiEvent, ChatMessage, JobView, SpendPreview, SpendRequestView, ThreadInfo } from '../shared/agent-ipc'
@@ -131,7 +131,9 @@ export class AgentHost {
           return { data: { items: inp.map((x) => ({ id: x.id, field: x.field, ko: `[번역] ${x.en}` })) } }
         }
         if ('promptKo' in props) return { data: { promptKo: `[번역] ${(/<<<PROMPT\n([\s\S]*?)\nPROMPT>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
-        if ('units' in props) return { data: { units: [...req.prompt.matchAll(/^### UNIT (\S+)$/gm)].map((m) => ({ id: m[1], sceneEn: `[fake] scene ${m[1]}`, blockingEn: '[fake] blocking', actionTimingEn: `[fake] ${(/<<<FLOW\n([\s\S]*?)\nFLOW>>>/.exec(req.prompt.slice(m.index)) ?? [])[1]?.split('\n').slice(-1)[0] ?? ''}`, physicsEn: '[fake] physics', lightingEn: '[fake] light', audioEn: '[fake] wind' })) } }
+        if ('units' in props) return { data: { units: [...req.prompt.matchAll(/^### UNIT (\S+)$/gm)].map((m) => ({ id: m[1], sceneEn: `[fake] scene ${m[1]}`, blockingEn: '[fake] blocking', actionTimingEn: `[fake] ${(/<<<FLOW\n([\s\S]*?)\nFLOW>>>/.exec(req.prompt.slice(m.index)) ?? [])[1]?.split('\n').slice(-1)[0] ?? ''}`, physicsEn: '[fake] physics', lightingEn: '[fake] light', audioEn: '[fake] wind', sceneKo: '[번역] 장면', blockingKo: '[번역] 블로킹', actionTimingKo: '[번역] 시간대별 행동', physicsKo: '[번역] 물리', lightingKo: '[번역] 조명', audioKo: '[번역] 바람 소리' })) } }
+        if ('sectionEn' in props) return { data: { sectionEn: `[fake en] ${(/<<<TEXT\n([\s\S]*?)\nTEXT>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
+        if ('sectionKo' in props) return { data: { sectionKo: `[번역] ${(/<<<TEXT\n([\s\S]*?)\nTEXT>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
         if ('actions' in props) return { data: { actions: [...req.prompt.matchAll(/^- (\d{4}): (.*)$/gm)].map((m) => ({ no: m[1], actionEn: `[fake] ${m[2]}` })) } }
         if ('actionEn' in props) return { data: { actionEn: `[fake] ${(/<<<ACTION\n([\s\S]*?)\nACTION>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
         if ('instructionEn' in props) return { data: { instructionEn: `[fake] ${(/<<<EDIT\n([\s\S]*?)\nEDIT>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
@@ -242,18 +244,20 @@ export class AgentHost {
         '- physicsEn: weight, inertia, contact, cloth/hair/dust behaviour that matters here (one or two sentences).',
         '- lightingEn: primary light source and direction, which side of faces falls into shadow, consistent across cuts.',
         '- audioEn: ambient sound and effects only (no dialogue, no music unless the notes ask). Empty if sound is off.',
+        'For each section also give its faithful, natural Korean translation (sceneKo, blockingKo, actionTimingKo, physicsKo, lightingKo, audioKo) so the Korean team can read exactly what is sent; keep @tags and numbers as they are.',
         'Use the @tags exactly as given for characters, location and props. No lens mm, f-stops or brands, no aspect ratio or duration words, no real names or brands, no on-screen text.',
         '',
         ...blocks,
       ].join('\n')
-      const item = { type: 'object', properties: { id: { type: 'string' }, sceneEn: { type: 'string' }, blockingEn: { type: 'string' }, actionTimingEn: { type: 'string' }, physicsEn: { type: 'string' }, lightingEn: { type: 'string' }, audioEn: { type: 'string' } }, required: ['id', 'sceneEn', 'blockingEn', 'actionTimingEn', 'physicsEn', 'lightingEn', 'audioEn'] }
-      const r = await run<{ units: Array<{ id: string; sceneEn: string; blockingEn: string; actionTimingEn: string; physicsEn: string; lightingEn: string; audioEn: string }> }>({ prompt, images: [], schema: { type: 'object', properties: { units: { type: 'array', items: item } }, required: ['units'] } })
+      const fields = VIDEO_SLOT_SECTIONS.flatMap(([k]) => [`${k}En`, `${k}Ko`])
+      const item = { type: 'object', properties: Object.fromEntries([['id', { type: 'string' }], ...fields.map((f) => [f, { type: 'string' }])]), required: ['id', ...fields] }
+      const r = await run<{ units: Array<{ id: string } & Record<string, string>> }>({ prompt, images: [], schema: { type: 'object', properties: { units: { type: 'array', items: item } }, required: ['units'] } })
       for (const x of r.data.units ?? []) {
         const u = todo.find((y) => y.id === x.id)
         if (!u || !(x.actionTimingEn ?? '').trim()) continue
         const cur = this.store.getSequence(seq)?.shots.find((y) => y.id === u.id)
         if (!cur) continue
-        const slotsEn = { key: videoSlotsKey(u), sceneEn: x.sceneEn ?? '', blockingEn: x.blockingEn ?? '', actionTimingEn: x.actionTimingEn ?? '', physicsEn: x.physicsEn ?? '', lightingEn: x.lightingEn ?? '', audioEn: u.plan.sound ? (x.audioEn ?? '') : '' }
+        const slotsEn = { key: videoSlotsKey(u), ...Object.fromEntries(fields.map((f) => [f, (f.startsWith('audio') && !u.plan.sound ? '' : (x[f] ?? '')).trim()])) } as NonNullable<VideoPlan['slotsEn']>
         await this.store.updateShot(seq, u.id, { videoPlan: { ...u.plan, ...(cur.videoPlan ?? {}), slotsEn } })
       }
       log('info', `영상 흐름 영문 ${r.data.units?.length ?? 0}개 (${seq})`)
@@ -261,6 +265,55 @@ export class AgentHost {
       log('warn', `영상 흐름 영문 실패 — 샷 묘사로 대신합니다: ${(e as Error).message}`)
       return (e as Error).message
     }
+  }
+
+  /**
+   * 영상 프롬프트 한 섹션 고치기 — 한글을 고치면 AI 가 그 섹션 영문을 다시 쓰고, 영문을 고치면 한국어를 다시 옮긴다 (텍스트 1회).
+   * 흐름 키는 그대로 — 한글 흐름을 다시 고치기 전까지 이 섹션이 그대로 들어간다.
+   */
+  async videoSlotEdit(seq: string, anchorNo: string, section: VideoSlotSection, lang: 'ko' | 'en', text: string): Promise<void> {
+    const s = this.store.getSequence(seq)
+    if (!s) throw new Error('시퀀스가 없습니다')
+    const project = this.store.getProject()
+    const u = videoUnits(s, project.defaults.aspect, project.defaults.videoModel).find((x) => x.shots.some((y) => y.no === anchorNo))
+    const slots = u?.plan.slotsEn
+    if (!u || !slots) throw new Error('영문 섹션이 아직 없습니다 — 먼저 흐름을 옮기세요')
+    const label = VIDEO_SLOT_SECTIONS.find(([k]) => k === section)?.[1] ?? section
+    const run = await this.aiRunner()
+    let en = slots[`${section}En`]
+    let ko = slots[`${section}Ko`]
+    if (lang === 'ko') {
+      ko = text.trim()
+      const r = await run<{ sectionEn: string }>({
+        prompt: [
+          `Rewrite this Korean "${label}" section of a video-generation prompt (Seedance / Kling, Cinedance rules) in English.`,
+          'Keep every fact, time block, @tag and number; concrete physical present tense; measurable blocking (within 1 meter), body facing and gaze written separately; no lens mm or brands, no aspect ratio or duration words, no emotion labels.',
+          '<<<TEXT',
+          ko,
+          'TEXT>>>',
+        ].join('\n'),
+        images: [],
+        schema: { type: 'object', properties: { sectionEn: { type: 'string' } }, required: ['sectionEn'] },
+      })
+      en = (r.data.sectionEn ?? '').trim()
+      if (!en) throw new Error('영문으로 옮기지 못했습니다')
+    } else {
+      en = text.trim()
+      try {
+        const r = await run<{ sectionKo: string }>({
+          prompt: ['Translate this English video-prompt section into natural Korean for a Korean film team. Keep @tags and numbers. Do not add or drop anything.', '<<<TEXT', en, 'TEXT>>>'].join('\n'),
+          images: [],
+          schema: { type: 'object', properties: { sectionKo: { type: 'string' } }, required: ['sectionKo'] },
+        })
+        ko = (r.data.sectionKo ?? '').trim()
+      } catch (e) {
+        log('warn', `영상 섹션 한국어 실패: ${(e as Error).message}`)
+        ko = ''
+      }
+    }
+    const cur = this.store.getSequence(seq)?.shots.find((y) => y.id === u.id)
+    const latest = cur?.videoPlan?.slotsEn ?? slots
+    await this.store.updateShot(seq, u.id, { videoPlan: { ...u.plan, ...(cur?.videoPlan ?? {}), slotsEn: { ...latest, [`${section}En`]: en, [`${section}Ko`]: ko } } })
   }
 
   /** 영상 프롬프트 보기 — 지금 저장된 흐름 영문(slotsEn)으로 조립한 그대로 (AI 를 부르지 않는다) */

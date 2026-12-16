@@ -37,6 +37,13 @@ export const VideoPlan = z.object({
       physicsEn: z.string().default(''),
       lightingEn: z.string().default(''),
       audioEn: z.string().default(''),
+      /** 같은 섹션의 한국어 (화면에서 읽기용 — 생성에는 영문만) */
+      sceneKo: z.string().default(''),
+      blockingKo: z.string().default(''),
+      actionTimingKo: z.string().default(''),
+      physicsKo: z.string().default(''),
+      lightingKo: z.string().default(''),
+      audioKo: z.string().default(''),
     })
     .optional(),
 })
@@ -218,3 +225,14 @@ export function videoSlotsKey(u: VideoUnit): string {
 
 /** 이 앱에서 바로 만들 수 있는 영상 모델 — Cinematic Studio 는 workflow 라 아직 막는다 (호출 형태 미검증, 크레딧 보호) */
 export const VIDEO_GEN_READY: ReadonlySet<VideoModel> = new Set(['kling3_0', 'seedance_2_0', 'seedance_2_5'])
+
+/** 영상 프롬프트에서 AI 가 쓰는 섹션 — 화면 이름 (영문 칸 = `${k}En`, 한국어 칸 = `${k}Ko`) */
+export const VIDEO_SLOT_SECTIONS = [
+  ['scene', '장면'],
+  ['blocking', '첫 프레임·블로킹'],
+  ['actionTiming', '시간대별 행동'],
+  ['physics', '물리'],
+  ['lighting', '조명'],
+  ['audio', '소리'],
+] as const
+export type VideoSlotSection = (typeof VIDEO_SLOT_SECTIONS)[number][0]

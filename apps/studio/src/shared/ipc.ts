@@ -88,6 +88,8 @@ export interface Api {
     setVideoPlan(seq: string, shotId: string, patch: Record<string, unknown>): Promise<void>
     /** 영상: 흐름·연출(한국어)을 영문 섹션으로 옮겨 저장 (AI 텍스트 1회, 같은 글이면 건너뜀) */
     videoSlots(seq: string, anchorNo: string): Promise<void>
+    /** 영상: 섹션 하나 고치기 — 한글이면 AI 가 영문을, 영문이면 한국어를 다시 쓴다 */
+    videoSlotEdit(seq: string, anchorNo: string, section: string, lang: 'ko' | 'en', text: string): Promise<void>
     /** 영상: 지금 설정으로 실제로 넘어갈 프롬프트 — 무료, 생성하지 않는다 */
     videoPromptPreview(seq: string, anchorNo: string): Promise<{ prompt: string; model: string; refs: string[]; lint: string[]; notes: string[] }>
     /** 영상 단위별 예상 크레딧 (generate cost — 무료). 실패한 단위는 error */

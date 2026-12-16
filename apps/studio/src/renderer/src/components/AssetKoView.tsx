@@ -7,7 +7,7 @@ const errText = (e: unknown) => (e as Error).message.replace(/^Error invoking re
 const same = (a?: string, b?: string) => (a ?? '').trim() === (b ?? '').trim()
 
 /** 그 자리에서 고치는 textarea — [저장]·⌘Enter·바깥 클릭 = 반영, [취소]·Esc = 취소 */
-function InlineEdit({ value, mono, testid, onCommit, onCancel }: { value: string; mono?: boolean; testid: string; onCommit: (v: string) => void; onCancel: () => void }) {
+export function InlineEdit({ value, mono, testid, onCommit, onCancel }: { value: string; mono?: boolean; testid: string; onCommit: (v: string) => void; onCancel: () => void }) {
   const [v, setV] = useState(value)
   const ref = useRef<HTMLTextAreaElement>(null)
   const cancelled = useRef(false)
