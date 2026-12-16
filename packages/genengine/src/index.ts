@@ -14,3 +14,4 @@ export { RealCodexImage, CodexImageError, codexImageInstruction, classifyCodexEr
 export { buildShotImagePrompt, buildGridImagePrompt, finalStyleLine, imageViewsForShotSize, STORYBOARD_LINE, CLEAN_PLATE_LINE, type ImageRef, type ImageAnalysis } from './prompts/image'
 export { analyzeConti, driftCheck, needsAnalysis, analysisPrompt, ANALYSIS_SCHEMA, DRIFT_SCHEMA, type RunAi, type Shrink } from './conti2img'
 export { koToEnPrompt, enToKoPrompt, mergeKoEnPrompt, promptInput, KO_TO_EN_SCHEMA, EN_TO_KO_SCHEMA, MERGE_KO_EN_SCHEMA, type KoToEnItem, type EnToKoItem, type MergeItem } from './prompts/align'
+export { buildVideoPrompt, fovLine, type VideoSlots, type VideoPromptInput } from './prompts/video'

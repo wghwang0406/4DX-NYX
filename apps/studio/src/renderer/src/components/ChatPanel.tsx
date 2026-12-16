@@ -1,6 +1,6 @@
 import CodexLogin from './CodexLogin'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Paperclip, Send, Sparkles, FileImage, Square, Wrench, Check, AlertTriangle } from 'lucide-react'
+import { Paperclip, Send, Sparkles, FileImage, Square, Wrench, Check, AlertTriangle, Clapperboard } from 'lucide-react'
 import type { Scene } from '../data/sampleScene'
 import type { AgentAvailability, AgentKind, ChatMessage, JobView, SpendPreview, SpendRequestView, ThreadInfo, UsageView } from '../../../shared/agent-ipc'
 import { useProject } from '../state/project'
@@ -261,6 +261,7 @@ function SpendCard({
     image_edit: '이미지 수정',
     panel_restyle: '다시 그리기',
     image_generate: '이미지',
+    video_generate: '영상',
   }
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState<SpendPreview | null>(null)
@@ -307,20 +308,23 @@ function SpendCard({
       live = false
     }
   }, [includeNeighbors, req.requestId, api, waiting, engine, model, req.analysis?.state])
-  const curEngine = engine ?? preview?.engine ?? 'higgsfield'
+  // 영상은 Higgsfield 만 (엔진 고르기 없음), 단위는 '개'
+  const isVideo = req.kind === 'video_generate'
+  const unit = isVideo ? '개' : '장'
+  const curEngine = isVideo ? 'higgsfield' : (engine ?? preview?.engine ?? 'higgsfield')
   // 진행 중·끝난 요청은 작업 목록을 보여준다
   useEffect(() => {
     if (!api || waiting) return
     void api.jobs(req.requestId).then(setJobs)
   }, [api, req.requestId, req.progress?.done, req.progress?.failed, req.status, waiting])
 
-  const title = `${label[req.kind] ?? req.kind} ${req.count}장 ${req.parentRequestId ? '추가 생성 (파일럿 뒤 나머지)' : '생성'}`
+  const title = `${label[req.kind] ?? req.kind} ${req.count}${unit} ${req.parentRequestId ? '추가 생성 (파일럿 뒤 나머지)' : '생성'}`
   const failed = jobs.filter((j) => j.status === 'failed' || j.status === 'unknown')
   return (
     <div className={`rounded-lg border p-3 ${req.status === 'failed' ? 'border-red-900/60 bg-red-950/30' : 'border-line bg-panel-2'}`}>
       <div className="flex items-center gap-2">
         <div className="flex h-8 w-8 items-center justify-center rounded-md bg-accent-soft text-accent">
-          <FileImage size={16} />
+          {isVideo ? <Clapperboard size={16} /> : <FileImage size={16} />}
         </div>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[14px] font-semibold">{title}</div>
@@ -375,7 +379,7 @@ function SpendCard({
           )}
         </p>
       )}
-      {waiting && (
+      {waiting && !isVideo && (
         <div className="mt-2 flex items-center gap-1 text-[11.5px]" data-testid="engine-switch">
           <span className="mr-1 text-muted">엔진</span>
           {(
@@ -397,7 +401,7 @@ function SpendCard({
           ))}
         </div>
       )}
-      {waiting && codexReady === false && (
+      {waiting && !isVideo && codexReady === false && (
         <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px]" data-testid="codex-login-row">
           <span className={curEngine === 'codex' ? 'text-warn' : 'text-muted'}>GPT 로 만들려면 Codex(ChatGPT 계정) 로그인이 필요합니다</span>
           <CodexLogin onDone={refreshCodex} />
@@ -502,7 +506,7 @@ function SpendCard({
           </button>
           {req.count > 1 && (
             <button disabled={(curEngine === 'codex' && codexReady === false) || analyzing} onClick={() => onDecide('pilot', curEngine, model)} className="rounded-md border border-line px-3 py-1.5 text-[12.5px] hover:bg-panel">
-              1장만 먼저
+              1{unit}만 먼저
             </button>
           )}
           <button onClick={() => onDecide('rejected')} className="rounded-md border border-line px-3 py-1.5 text-[12.5px] text-muted hover:bg-panel">

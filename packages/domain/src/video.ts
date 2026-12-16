@@ -19,6 +19,21 @@ export const VideoPlan = z.object({
   refs: z.array(z.string()).default([]),
   /** 연출 메모 (한국어) — 영상 프롬프트를 쓸 때 반영 */
   noteKo: z.string().default(''),
+  /**
+   * AI 가 흐름(한국어)을 Cinedance 규격 영문 섹션으로 옮긴 것 — 입력(흐름·컷·길이·형식)이 같으면 다시 부르지 않는다 (key 로 판정).
+   * 프롬프트의 나머지(레퍼런스 앵커·LOCATION MAP·화각·스타일·대사)는 코드가 데이터에서 채운다.
+   */
+  slotsEn: z
+    .object({
+      key: z.string(),
+      sceneEn: z.string().default(''),
+      blockingEn: z.string().default(''),
+      actionTimingEn: z.string().default(''),
+      physicsEn: z.string().default(''),
+      lightingEn: z.string().default(''),
+      audioEn: z.string().default(''),
+    })
+    .optional(),
 })
 export type VideoPlan = z.infer<typeof VideoPlan>
 
@@ -36,7 +51,7 @@ export const VIDEO_MODELS: Record<VideoModel, { label: string; family: 'Kling' |
   cinematic_studio_3_0: { label: 'Cinematic Studio 3.0', family: 'Cinematic Studio', aspects: WIDE, maxImages: 15, refs: true, maxRes: '4k', multiShots: true, note: '4K' },
 }
 
-type ShotLike = Pick<Shot, 'id' | 'no' | 'deleted' | 'durationSec' | 'tc' | 'actionKo' | 'dialogue'> & {
+type ShotLike = Pick<Shot, 'id' | 'no' | 'deleted' | 'durationSec' | 'tc' | 'actionKo' | 'dialogue'> & Partial<Pick<Shot, 'sizeCode' | 'angle' | 'cameraMove' | 'fovDeg' | 'characters' | 'location' | 'props'>> & {
   videoPlan?: VideoPlan
   panels: Shot['panels']
   stages: Pick<Shot['stages'], 'conti' | 'image' | 'video'>
@@ -137,3 +152,39 @@ export function videoParams(u: Pick<VideoUnit, 'model' | 'durationSec' | 'plan'>
   // Cinematic Studio 3.x — 길이를 꼭 준다 (기본 15초면 요금이 세 배)
   return { aspect_ratio: ar, duration: String(u.durationSec), resolution: '1080p' }
 }
+
+/** 컷마다 영상 안에서 차지하는 시간 (초) — 컷 길이 비율로 단위 길이를 나눈다. 흐름 글·프롬프트 ACTION TIMING 이 같은 값 */
+export function unitBeats(u: Pick<VideoUnit, 'shots' | 'durationSec'>): Array<{ shot: VideoUnit['shots'][number]; from: number; to: number }> {
+  const total = u.shots.reduce((n, s) => n + (s.durationSec ?? 2.5), 0) || 1
+  let t = 0
+  return u.shots.map((s) => {
+    const d = ((s.durationSec ?? 2.5) / total) * u.durationSec
+    const b = { shot: s, from: Math.round(t * 10) / 10, to: Math.round((t + d) * 10) / 10 }
+    t += d
+    return b
+  })
+}
+
+/** 자동 흐름 (한국어) — 형식 + 컷별 시간·내용. 사람이 고쳐 쓰면 plan.noteKo 에 그 글 전체가 남는다 */
+export function autoFlowKo(u: VideoUnit): string[] {
+  const lines = [`형식: ${u.format === 'single' ? '한 컷' : u.format === 'multishot' ? `멀티샷 ${u.shots.length}컷 — 한 영상 안에서 컷이 바뀜` : `한 테이크 — ${u.shots.length}컷을 끊김 없이 카메라가 이어 감`}`]
+  for (const b of unitBeats(u)) {
+    const what = b.shot.dialogue[0]?.text ? `"${b.shot.dialogue[0].text}"` : b.shot.actionKo
+    lines.push(`${b.from.toFixed(1)}–${b.to.toFixed(1)}초  ${b.shot.no}  ${what || '—'}`)
+  }
+  return lines
+}
+
+/** 영상 프롬프트의 바탕 글 — 고쳐 쓴 흐름이 있으면 그것, 없으면 자동 흐름 */
+export const flowTextKo = (u: VideoUnit) => u.plan.noteKo.trim() || autoFlowKo(u).join('\n')
+
+/** slotsEn 을 다시 써야 하는지 가르는 키 — 흐름·형식·길이·컷 내용이 바뀌면 달라진다 */
+export function videoSlotsKey(u: VideoUnit): string {
+  const src = JSON.stringify([flowTextKo(u), u.format, u.durationSec, u.plan.sound, u.shots.map((s) => [s.no, s.actionKo, s.dialogue, s.sizeCode, s.angle, s.cameraMove, s.fovDeg, s.characters, s.location, s.props])])
+  let h = 0x811c9dc5
+  for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 0x01000193)
+  return (h >>> 0).toString(16) + ':' + src.length
+}
+
+/** 이 앱에서 바로 만들 수 있는 영상 모델 — Cinematic Studio 는 workflow 라 아직 막는다 (호출 형태 미검증, 크레딧 보호) */
+export const VIDEO_GEN_READY: ReadonlySet<VideoModel> = new Set(['kling3_0', 'seedance_2_0', 'seedance_2_5'])

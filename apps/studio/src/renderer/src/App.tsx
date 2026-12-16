@@ -292,7 +292,7 @@ function Shell() {
             <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
               {pictureTab === 'image' && selectedShot && <GroupControls sequence={sequence} shotNo={selectedShot} />}
               {pictureTab === 'image' && <VideoModelBar sequence={sequence} shotNo={selectedShot} />}
-              <ShotTable sequence={sequence} tab={pictureTab} selectedShot={selectedShot} onSelect={selectShot} />
+              <ShotTable sequence={sequence} tab={pictureTab} selectedShot={selectedShot} onSelect={selectShot} onOpenVideo={() => setNav('Video')} />
             </div>
           )}
           <div className="flex min-h-0 flex-1 flex-col gap-1.5">

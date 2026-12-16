@@ -2,15 +2,16 @@
 // 실제 크레딧은 JobService 가 쓴다. 계획 자체는 무료라 승인 카드가 펼쳐 보여줄 수 있다.
 import { existsSync } from 'node:fs'
 import { absPath, type ProjectStore } from '@conti/core'
-import { ASSET_VIEWS, MASTER_VIEW, PROJECT_DIRS, gridShape, type Asset, type AssetKind, type Project, type Sequence, type Shot, type VersionSource } from '@conti/domain'
+import { ASSET_VIEWS, MASTER_VIEW, PROJECT_DIRS, VIDEO_GEN_READY, VIDEO_MODELS, gridShape, sentUnits, videoParams, videoUnits, type Asset, type AssetKind, type Project, type Sequence, type Shot, type VersionSource } from '@conti/domain'
 import { ROUTE, type ModelTable } from './models'
 import { buildContiPrompt, styleLineFor } from './prompts/conti'
 import { charPlatePrompt, charSheetPrompt, locMasterPrompt, locViewPrompt, propPrompt } from './prompts/assets'
 import { restylePrompt, surgicalEditPrompt } from './prompts/edit'
 import { buildGridImagePrompt, buildShotImagePrompt, finalStyleLine, imageViewsForShotSize, type ImageRef } from './prompts/image'
+import { buildVideoPrompt } from './prompts/video'
 import { currentContiVersion, latestView, pickShotRefs, pickView } from './refs'
 
-export type SpendKind = 'conti_generate' | 'assets_generate' | 'image_edit' | 'panel_restyle' | 'image_generate'
+export type SpendKind = 'conti_generate' | 'assets_generate' | 'image_edit' | 'panel_restyle' | 'image_generate' | 'video_generate'
 
 export interface ShotTarget {
   type: 'shot'
@@ -18,8 +19,10 @@ export interface ShotTarget {
   seq: string
   shotId: string
   shotNo: string
-  /** 'image' = 콘티 기반 최종 이미지 단계 (없으면 콘티) */
-  stage?: 'conti' | 'image'
+  /** 'image' = 콘티 기반 최종 이미지 단계, 'video' = 영상 (단위의 첫 컷에 쌓인다). 없으면 콘티 */
+  stage?: 'conti' | 'image' | 'video'
+  /** 영상 단위에 든 컷 번호 (멀티샷·한 테이크면 여럿) — 표시용 */
+  unitNos?: string[]
   /** 멀티샷 한 장(격자) — 이 작업은 묶음 첫 컷에 걸리고, 결과를 같은 칸으로 잘라 묶음의 각 컷 버전으로 만든다 */
   grid?: { shotIds: string[]; shotNos: string[]; rows: number; cols: number }
 }
@@ -42,6 +45,8 @@ export type JobTarget = ShotTarget | AssetTarget | BackgroundTarget
 export interface PlanRef {
   file: string // 프로젝트 상대경로
   label: string
+  /** 영상: start = --start-image, end = --end-image, 없으면 --image-references */
+  role?: 'start' | 'end'
 }
 
 export interface JobPlan {
@@ -114,7 +119,8 @@ export function engineFor(ctx: PlanContext, args: Record<string, unknown>): 'hig
 
 export async function planRequest(ctx: PlanContext, kind: SpendKind, args: Record<string, unknown>, decision: 'approved' | 'pilot', opts: PlanOptions = {}): Promise<PlanResult> {
   const r = await planByKind(ctx, kind, args, decision, opts)
-  const engine = engineFor(ctx, args)
+  // 영상은 Higgsfield 만 (GPT 이미지 엔진과 무관)
+  const engine = kind === 'video_generate' ? 'higgsfield' : engineFor(ctx, args)
   // 파일럿 후속 카드도 같은 엔진으로
   if (r.rest) r.rest.args = { ...r.rest.args, engine }
   if (engine !== 'codex') return r
@@ -147,6 +153,8 @@ async function planByKind(ctx: PlanContext, kind: SpendKind, args: Record<string
       return planRestyle(ctx, args as { seq: string; shotNos: string[] })
     case 'image_generate':
       return planImage(ctx, args as { seq: string; shots: string[]; pilot?: boolean; model?: string }, decision, opts)
+    case 'video_generate':
+      return planVideo(ctx, args as { seq: string; units: string[]; pilot?: boolean }, decision)
   }
 }
 
@@ -180,6 +188,76 @@ async function planConti(ctx: PlanContext, a: { seq: string; shots: string[]; st
       source: 'generated',
       lint: built.warnings,
       style: a.style,
+    })
+  }
+  return { plans, rest, notes }
+}
+
+/**
+ * 영상 (GenVideo) — 단위(컷 / 멀티샷·한 테이크 묶음)마다 한 개. units = 단위 첫 컷 번호.
+ * 키프레임: 시작 → --start-image, 끝 → --end-image (Kling 은 이 둘만), 가운데·레퍼런스 → --image-references (Seedance).
+ * 프롬프트는 CINEDANCE 순서 — 흐름 영문 섹션(plan.slotsEn)은 앱이 미리 채워 둔다 (없으면 샷 영문 묘사로 대신 + 경고).
+ */
+async function planVideo(ctx: PlanContext, a: { seq: string; units: string[]; pilot?: boolean }, decision: 'approved' | 'pilot'): Promise<PlanResult> {
+  const project = ctx.store.getProject()
+  const seq = requireSeq(ctx.store, a.seq)
+  const assets = (await ctx.store.listAssets(seq.ep)).assets
+  const all = videoUnits(seq, project.defaults.aspect, project.defaults.videoModel)
+  const notes: string[] = []
+  let picked = a.units.map((no) => all.find((u) => u.shots[0].no === no || u.shots.some((s) => s.no === no))).filter((u): u is NonNullable<typeof u> => !!u)
+  picked = picked.filter((u, k) => picked.findIndex((x) => x.id === u.id) === k)
+  if (!picked.length) throw new PlanError('만들 영상이 없습니다 — Storyboard / Image 표에서 \'영상\' 칸을 체크하세요')
+  const unsent = picked.filter((u) => !sentUnits(seq, [u]).length)
+  if (unsent.length) notes.push(`영상으로 보내지 않은 컷이 섞여 있습니다: ${unsent.map((u) => u.shots[0].no).join(', ')}`)
+  const pilot = decision === 'pilot' || !!a.pilot
+  let rest: PlanResult['rest']
+  if (pilot && picked.length > 1) {
+    rest = { args: { seq: a.seq, units: picked.slice(1).map((u) => u.shots[0].no), pilot: false }, count: picked.length - 1 }
+    picked = picked.slice(0, 1)
+  }
+  const plans: JobPlan[] = []
+  for (const u of picked) {
+    const range = u.shots.length > 1 ? `${u.shots[0].no}–${u.shots[u.shots.length - 1].no}` : u.shots[0].no
+    const caps = VIDEO_MODELS[u.model]
+    if (!VIDEO_GEN_READY.has(u.model)) throw new PlanError(`${range}: ${caps.label} 는 아직 이 앱에서 만들 수 없습니다 — Video 에서 Kling 3.0 / Seedance 를 고르세요`)
+    if (!u.keyframes.length) throw new PlanError(`${range}: 시작 프레임이 없습니다 — 스토리보드나 이미지를 먼저 만드세요`)
+    const start = u.keyframes[0]
+    const end = u.keyframes.length > 1 ? u.keyframes[u.keyframes.length - 1] : undefined
+    const middle = u.keyframes.slice(1, -1)
+    const refs: PlanRef[] = [{ file: start, label: `${range} 시작 프레임`, role: 'start' }]
+    if (end) refs.push({ file: end, label: `${range} 끝 프레임`, role: 'end' })
+    const lint: string[] = []
+    let extra = 0
+    if (caps.refs) {
+      for (const f of [...middle, ...u.plan.refs]) {
+        if (refs.length >= caps.maxImages) {
+          extra++
+          continue
+        }
+        if (refs.some((r) => r.file === f)) continue
+        // 레퍼런스는 어느 에셋의 어느 뷰인지로 (프롬프트에 파일명·한글이 들어가지 않게)
+        const owner = assets.flatMap((x) => Object.entries(x.views).flatMap(([view, vs]) => (vs.some((v) => v.file === f) ? [`${x.tag} ${view}`] : [])))[0]
+        refs.push({ file: f, label: middle.includes(f) ? `${range} 가운데 프레임` : (owner ?? `reference ${f.split('/').pop()?.replace(/\.[a-z0-9]+$/i, '')}`) })
+      }
+    } else extra = middle.length + u.plan.refs.length
+    if (extra) lint.push(`${caps.label} 는 이미지 ${caps.maxImages}장까지 — ${extra}장은 빠집니다`)
+    const built = buildVideoPrompt({
+      project,
+      sequence: seq,
+      unit: u,
+      assets,
+      slots: u.plan.slotsEn,
+      frames: { start: true, end: !!end, middle: caps.refs ? middle.filter((f) => refs.some((r) => r.file === f)).length : 0, refs: refs.filter((r) => !r.role && !middle.includes(r.file)).map((r) => r.label) },
+    })
+    plans.push({
+      kind: 'video_generate',
+      target: { type: 'shot', ep: seq.ep, seq: seq.seq, shotId: u.id, shotNo: u.shots[0].no, stage: 'video', unitNos: u.shots.map((s) => s.no) },
+      model: u.model,
+      params: videoParams(u, project.defaults.aspect),
+      prompt: built.text,
+      refs,
+      source: 'generated',
+      lint: [...u.warnings, ...lint, ...built.warnings],
     })
   }
   return { plans, rest, notes }

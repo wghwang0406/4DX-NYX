@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { createContiMcp, type JobView as McpJobView, type SpendKind, type SpendRequest } from '@conti/mcp'
 import { adapters, pickAvailable, runStructured, type AgentEvent, type AgentKind, type AgentSession } from '@conti/agents'
 import { ProjectStore, writeAtomic, exists, readText } from '@conti/core'
-import { KO_PAIRS, assetJobCount, koState, withKoSync, type KoPairEn } from '@conti/domain'
+import { KO_PAIRS, assetJobCount, flowTextKo, koState, unitBeats, videoSlotsKey, videoUnits, withKoSync, type KoPairEn } from '@conti/domain'
 import { EN_TO_KO_SCHEMA, KO_TO_EN_SCHEMA, MERGE_KO_EN_SCHEMA, enToKoPrompt, koToEnPrompt, mergeKoEnPrompt, promptInput, type EnToKoItem, type KoToEnItem, type MergeItem, JobService, ModelTable, RealCodexImage, RealHiggsfieldCli, analyzeConti, driftCheck, engineFor, expandNeighbors, planRequest, type JobEvent, type JobRecord, type RunAi } from '@conti/genengine'
 import type { KoChange } from '../shared/ipc'
 import type { AgentAvailability, AgentUiEvent, ChatMessage, JobView, SpendPreview, SpendRequestView, ThreadInfo } from '../shared/agent-ipc'
@@ -35,9 +35,9 @@ async function splitGridImage(abs: string, rows: number, cols: number): Promise<
   return out
 }
 
-const SPEND_LABEL: Record<string, string> = { conti_generate: '룩(콘티)', assets_generate: '에셋 시트', image_generate: '최종 이미지', image_edit: '이미지 수정', panel_restyle: '다시 그리기' }
+const SPEND_LABEL: Record<string, string> = { conti_generate: '룩(콘티)', assets_generate: '에셋 시트', image_generate: '최종 이미지', image_edit: '이미지 수정', panel_restyle: '다시 그리기', video_generate: '영상' }
 const spendTarget = (v: SpendRequestView, shotNo?: string) => ({
-  nav: v.kind === 'assets_generate' ? 'Assets' : v.kind === 'image_generate' ? 'Conti' : 'Conti',
+  nav: v.kind === 'assets_generate' ? 'Assets' : v.kind === 'video_generate' ? 'Video' : 'Conti',
   seq: v.seq,
   shotNo: shotNo ?? v.shots?.[0],
 })
@@ -94,14 +94,14 @@ export class AgentHost {
 
   private viewOf(req: SpendRequest): SpendRequestView {
     const prev = this.spends.get(req.requestId)
-    const args = req.args as { seq?: string; shots?: unknown }
+    const args = req.args as { seq?: string; shots?: unknown; units?: unknown }
     return {
       requestId: req.requestId,
       kind: req.kind,
       count: req.count,
       status: prev?.status ?? (req.status as SpendRequestView['status']),
       seq: args?.seq,
-      shots: Array.isArray(args?.shots) ? (args.shots as string[]) : undefined,
+      shots: Array.isArray(args?.shots) ? (args.shots as string[]) : Array.isArray(args?.units) ? (args.units as string[]) : undefined,
       createdAt: req.createdAt,
       error: req.error,
       parentRequestId: req.parentRequestId,
@@ -131,6 +131,7 @@ export class AgentHost {
           return { data: { items: inp.map((x) => ({ id: x.id, field: x.field, ko: `[번역] ${x.en}` })) } }
         }
         if ('promptKo' in props) return { data: { promptKo: `[번역] ${(/<<<PROMPT\n([\s\S]*?)\nPROMPT>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
+        if ('units' in props) return { data: { units: [...req.prompt.matchAll(/^### UNIT (\S+)$/gm)].map((m) => ({ id: m[1], sceneEn: `[fake] scene ${m[1]}`, blockingEn: '[fake] blocking', actionTimingEn: `[fake] ${(/<<<FLOW\n([\s\S]*?)\nFLOW>>>/.exec(req.prompt.slice(m.index)) ?? [])[1]?.split('\n').slice(-1)[0] ?? ''}`, physicsEn: '[fake] physics', lightingEn: '[fake] light', audioEn: '[fake] wind' })) } }
         if ('actions' in props) return { data: { actions: [...req.prompt.matchAll(/^- (\d{4}): (.*)$/gm)].map((m) => ({ no: m[1], actionEn: `[fake] ${m[2]}` })) } }
         if ('actionEn' in props) return { data: { actionEn: `[fake] ${(/<<<ACTION\n([\s\S]*?)\nACTION>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
         if ('instructionEn' in props) return { data: { instructionEn: `[fake] ${(/<<<EDIT\n([\s\S]*?)\nEDIT>>>/.exec(req.prompt) ?? [])[1] ?? ''}` } }
@@ -194,6 +195,68 @@ export class AgentHost {
       log('info', `묘사 영문 ${r.data.actions?.length ?? 0}컷 (${seq})`)
     } catch (e) {
       log('warn', `묘사 영문 실패 — 한글이 그대로 들어갑니다: ${(e as Error).message}`)
+    }
+  }
+
+  /**
+   * 영상 생성 전에: 단위마다 흐름·연출 글(한국어, 고쳐 쓴 것 우선)을 Cinedance 규격 영문 섹션으로 — 한 번 호출로 여러 단위.
+   * 입력이 같으면(videoSlotsKey) 다시 부르지 않는다. 실패해도 생성은 막지 않는다 — 샷 영문 묘사로 대신하고 카드에 경고가 뜬다.
+   * 나머지 섹션(레퍼런스 앵커·LOCATION MAP·화각·카메라·스타일·대사)은 코드가 채운다 (genengine/prompts/video.ts).
+   */
+  async fillVideoSlots(seq: string, anchors: string[]): Promise<void> {
+    const s = this.store.getSequence(seq)
+    if (!s) return
+    const project = this.store.getProject()
+    const units = videoUnits(s, project.defaults.aspect, project.defaults.videoModel).filter((u) => anchors.some((no) => u.shots.some((x) => x.no === no)))
+    const todo = units.filter((u) => u.plan.slotsEn?.key !== videoSlotsKey(u))
+    if (!todo.length) return
+    const assets = (await this.store.listAssets(s.ep)).assets
+    const nameOf = (tag: string) => assets.find((a) => a.tag === tag)?.nameKo ?? tag
+    try {
+      const run = await this.aiRunner()
+      const blocks = todo.map((u) => {
+        const beats = unitBeats(u)
+        return [
+          `### UNIT ${u.id}`,
+          `format: ${u.format === 'single' ? 'single continuous take' : u.format === 'multishot' ? `controlled multi-shot, ${u.shots.length} shots with hard cuts` : `one continuous take through ${u.shots.length} beats`}; total ${u.durationSec}s; sound ${u.plan.sound ? 'on' : 'off'}`,
+          ...beats.map((b, k) => {
+            const x = b.shot as (typeof s.shots)[number]
+            const who = (x.characters ?? []).map((t) => `${t} (${nameOf(t)})`).join(', ') || 'none'
+            return `- shot ${String.fromCharCode(65 + k)} ${x.no} ${b.from.toFixed(1)}–${b.to.toFixed(1)}s | size ${x.sizeCode ?? '?'} | angle ${x.angle ?? '?'} | camera ${x.cameraMove ?? 'static'} | characters ${who} | location ${x.location ?? '?'} | props ${(x.props ?? []).join(', ') || 'none'} | action (Korean): ${x.actionKo || '—'}${x.dialogue?.length ? ` | dialogue: ${x.dialogue.map((d) => `${d.speaker}: "${d.text}"`).join(' / ')}` : ''}`
+          }),
+          'flow and direction notes (Korean, written by the director — follow them):',
+          '<<<FLOW',
+          flowTextKo(u),
+          'FLOW>>>',
+        ].join('\n')
+      })
+      const prompt = [
+        'You write the English sections of a video-generation prompt (Seedance / Kling) following the Cinedance rules. One item per UNIT id.',
+        'Each unit starts exactly on its start image (the first shot as storyboarded). The code adds references, location map, lens, camera move, style and the dialogue lines itself — do not write those.',
+        'Write in plain English, concrete and physical, present tense:',
+        '- sceneEn: one or two sentences of what happens in this video only. No scene numbers, no recap of earlier shots.',
+        '- blockingEn: where everyone is in frame one and during the video — screen position, distance in meters to landmarks or each other (within 1 meter, hand on the door), body facing and gaze direction written separately. Never use near / around / beside / nearby.',
+        '- actionTimingEn: time blocks matching the given seconds ("0.0s to 2.5s: ..."), one line per block; for multi-shot label each block with its shot letter. States and physical actions under pressure, eye life (saccades, blinks) for faces, no emotion labels. Follow the Korean flow notes, including camera or acting instructions they contain.',
+        '- physicsEn: weight, inertia, contact, cloth/hair/dust behaviour that matters here (one or two sentences).',
+        '- lightingEn: primary light source and direction, which side of faces falls into shadow, consistent across cuts.',
+        '- audioEn: ambient sound and effects only (no dialogue, no music unless the notes ask). Empty if sound is off.',
+        'Use the @tags exactly as given for characters, location and props. No lens mm, f-stops or brands, no aspect ratio or duration words, no real names or brands, no on-screen text.',
+        '',
+        ...blocks,
+      ].join('\n')
+      const item = { type: 'object', properties: { id: { type: 'string' }, sceneEn: { type: 'string' }, blockingEn: { type: 'string' }, actionTimingEn: { type: 'string' }, physicsEn: { type: 'string' }, lightingEn: { type: 'string' }, audioEn: { type: 'string' } }, required: ['id', 'sceneEn', 'blockingEn', 'actionTimingEn', 'physicsEn', 'lightingEn', 'audioEn'] }
+      const r = await run<{ units: Array<{ id: string; sceneEn: string; blockingEn: string; actionTimingEn: string; physicsEn: string; lightingEn: string; audioEn: string }> }>({ prompt, images: [], schema: { type: 'object', properties: { units: { type: 'array', items: item } }, required: ['units'] } })
+      for (const x of r.data.units ?? []) {
+        const u = todo.find((y) => y.id === x.id)
+        if (!u || !(x.actionTimingEn ?? '').trim()) continue
+        const cur = this.store.getSequence(seq)?.shots.find((y) => y.id === u.id)
+        if (!cur) continue
+        const slotsEn = { key: videoSlotsKey(u), sceneEn: x.sceneEn ?? '', blockingEn: x.blockingEn ?? '', actionTimingEn: x.actionTimingEn ?? '', physicsEn: x.physicsEn ?? '', lightingEn: x.lightingEn ?? '', audioEn: u.plan.sound ? (x.audioEn ?? '') : '' }
+        await this.store.updateShot(seq, u.id, { videoPlan: { ...u.plan, ...(cur.videoPlan ?? {}), slotsEn } })
+      }
+      log('info', `영상 흐름 영문 ${r.data.units?.length ?? 0}개 (${seq})`)
+    } catch (e) {
+      log('warn', `영상 흐름 영문 실패 — 샷 묘사로 대신합니다: ${(e as Error).message}`)
     }
   }
 
@@ -768,6 +831,7 @@ export class AgentHost {
     const count = await this.countFor(kind, args)
     if (!count) throw new Error('생성할 대상이 없습니다')
     if ((kind === 'conti_generate' || kind === 'image_generate') && args.seq) await this.fillActionEn(String(args.seq), (args.shots as string[] | undefined) ?? [])
+    if (kind === 'video_generate' && args.seq) await this.fillVideoSlots(String(args.seq), (args.units as string[] | undefined) ?? [])
     const req = mcp.createSpendRequest(kind, count, args)
     return this.spends.get(req.requestId)!
   }
@@ -776,6 +840,7 @@ export class AgentHost {
   private async countFor(kind: SpendKind, args: Record<string, unknown>): Promise<number> {
     if (kind === 'conti_generate' || kind === 'image_generate') return args.pilot ? 1 : ((args.shots as string[] | undefined)?.length ?? 0)
     if (kind === 'panel_restyle') return (args.shotNos as string[] | undefined)?.length ?? 0
+    if (kind === 'video_generate') return args.pilot ? 1 : ((args.units as string[] | undefined)?.length ?? 0)
     if (kind === 'image_edit') return 1
     const ea = await this.store.listAssets(String(args.ep))
     const views = args.views as string[] | undefined
@@ -799,12 +864,13 @@ export class AgentHost {
     if (!req) throw new Error('요청이 없습니다')
     const args = this.argsWithEngine(req, engine, model)
     if ((req.kind === 'conti_generate' || req.kind === 'image_generate') && args.seq) await this.fillActionEn(String(args.seq), (args.shots as string[] | undefined) ?? [])
+    if (req.kind === 'video_generate' && args.seq) await this.fillVideoSlots(String(args.seq), (args.units as string[] | undefined) ?? [])
     const r = await planRequest({ store: this.store, models }, req.kind, args, 'approved', { includeNeighbors })
     return {
-      engine: engineFor({ store: this.store, models }, args),
+      engine: req.kind === 'video_generate' ? 'higgsfield' : engineFor({ store: this.store, models }, args),
       count: r.plans.length,
       notes: r.notes,
-      items: r.plans.map((p) => ({ target: p.target.type === 'shot' ? `${p.target.seq} ${p.target.shotNo}` : p.target.type === 'background' ? `${p.target.seq} 배경` : `${p.target.tag} ${p.target.view}`, model: p.model, prompt: p.prompt, refs: p.refs.map((x) => x.label), lint: p.lint })),
+      items: r.plans.map((p) => ({ target: p.target.type === 'shot' ? `${p.target.seq} ${p.target.unitNos && p.target.unitNos.length > 1 ? `${p.target.unitNos[0]}–${p.target.unitNos[p.target.unitNos.length - 1]}` : p.target.shotNo}` : p.target.type === 'background' ? `${p.target.seq} 배경` : `${p.target.tag} ${p.target.view}`, model: p.model, prompt: p.prompt, refs: p.refs.map((x) => x.label), lint: p.lint })),
     }
   }
 
@@ -835,6 +901,10 @@ export class AgentHost {
             }
           }
         }
+      }
+      if (req.kind === 'video_generate') {
+        const a = req.args as { seq: string; units: string[] }
+        await this.fillVideoSlots(a.seq, a.units ?? [])
       }
       const plan = await planRequest({ store: this.store, models }, req.kind, this.argsWithEngine(req, engine, model), decision, { includeNeighbors })
       if (!plan.plans.length) throw new Error('생성할 것이 없습니다')
@@ -895,10 +965,11 @@ export class AgentHost {
     const label = SPEND_LABEL[view.kind] ?? '생성'
     const jobs = this.jobsvc?.list(view.requestId) ?? []
     const bad = jobs.filter((j) => j.status !== 'done' && j.status !== 'cancelled')
-    const parts = [done ? `${done}장 완료` : '', failed ? `${failed}장 실패` : '', cancelled ? `${cancelled}장 중단` : ''].filter(Boolean)
-    const title = parts.length === 1 && !failed && !cancelled ? `${label} ${done}장 완료` : `${label}: ${parts.join(' · ')}`
+    const u = view.kind === 'video_generate' ? '개' : '장'
+    const parts = [done ? `${done}${u} 완료` : '', failed ? `${failed}${u} 실패` : '', cancelled ? `${cancelled}${u} 중단` : ''].filter(Boolean)
+    const title = parts.length === 1 && !failed && !cancelled ? `${label} ${done}${u} 완료` : `${label}: ${parts.join(' · ')}`
     const lines = bad.slice(0, 5).map((j) => `${targetLabel(j)} — ${j.error ?? j.status}`)
-    if (bad.length > 5) lines.push(`외 ${bad.length - 5}장`)
+    if (bad.length > 5) lines.push(`외 ${bad.length - 5}${u}`)
     const firstBad = bad.find((j) => j.target.type === 'shot')
     const target = spendTarget(view, firstBad?.target.type === 'shot' ? firstBad.target.shotNo : undefined)
     void this.services.notify?.push({ level: failed ? (done ? 'warn' : 'fail') : cancelled ? 'info' : 'ok', title, lines, target, root: this.store.root })

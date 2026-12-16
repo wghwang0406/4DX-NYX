@@ -25,7 +25,7 @@ export const JobRecord = z.object({
   model: z.string(),
   params: z.record(z.string(), z.string()),
   prompt: z.string(),
-  refs: z.array(z.object({ file: z.string(), label: z.string(), sha256: z.string().optional(), uploadId: z.string().optional() })),
+  refs: z.array(z.object({ file: z.string(), label: z.string(), role: z.enum(['start', 'end']).optional(), sha256: z.string().optional(), uploadId: z.string().optional() })),
   dependsOn: z.string().optional(),
   source: z.string(),
   parentVersionId: z.string().optional(),
@@ -246,7 +246,7 @@ export class JobService {
     const j = this.jobs.get(jobId)
     if (!j) throw new Error(`작업 없음: ${jobId}`)
     if (!TERMINAL.has(j.status)) throw new Error('진행 중인 작업은 다시 제출할 수 없습니다')
-    const [n] = await this.submit(j.requestId, [{ kind: j.kind, target: j.target, model: j.model, params: j.params, prompt: j.prompt, refs: j.refs.map((r) => ({ file: r.file, label: r.label })), source: j.source, parentVersionId: j.parentVersionId, lint: j.lint, style: j.style as JobPlan['style'], engine: j.engine }])
+    const [n] = await this.submit(j.requestId, [{ kind: j.kind, target: j.target, model: j.model, params: j.params, prompt: j.prompt, refs: j.refs.map((r) => ({ file: r.file, label: r.label, role: r.role })), source: j.source, parentVersionId: j.parentVersionId, lint: j.lint, style: j.style as JobPlan['style'], engine: j.engine }])
     return n
   }
 
@@ -340,18 +340,23 @@ export class JobService {
     if (j.status === 'queued') {
       await this.set(j, 'uploading')
       const media: string[] = []
+      const roles: Partial<Record<'start' | 'end', string>> = {}
       const dep = j.dependsOn ? this.jobs.get(j.dependsOn) : undefined
       if (dep?.outFile) j.refs = [{ file: dep.outFile, label: '정본' }, ...j.refs.filter((r) => r.file !== dep.outFile)]
       for (const r of j.refs) {
         const up = await this.uploads.idFor(absPath(this.root, r.file), r.file)
         r.sha256 = up.sha256
         r.uploadId = up.id
-        media.push(up.id)
+        // 영상의 시작·끝 프레임은 전용 플래그, 나머지는 레퍼런스
+        if (r.role) roles[r.role] = up.id
+        else media.push(up.id)
       }
       j.inputHash = sha256(JSON.stringify({ model: j.model, params: j.params, prompt: j.prompt, refs: j.refs.map((r) => r.sha256) }))
       if (this.isCancelled(j)) return
       const params: CliParams = { ...j.params }
       if (media.length) params['image-references'] = media
+      if (roles.start) params['start-image'] = roles.start
+      if (roles.end) params['end-image'] = roles.end
       await this.set(j, 'submitting')
       let remote
       try {
@@ -372,7 +377,8 @@ export class JobService {
     if (this.stopped) return
     // 폴링
     const started = Date.now()
-    const maxPoll = this.o.maxPollMs ?? 15 * 60_000
+    // 영상은 오래 걸린다 (Kling·Seedance 10분+)
+    const maxPoll = this.o.maxPollMs ?? (isVideo(j) ? 45 : 15) * 60_000
     let resultUrl = j.remote?.resultUrl
     while (!resultUrl) {
       if (this.stopped || this.isCancelled(j)) return
@@ -391,7 +397,7 @@ export class JobService {
     }
     // 다운로드 → 버전
     const { rel, n } = await this.targetFile(j, resultUrl)
-    const dl = await downloadTo(resultUrl, absPath(this.root, rel), this.o.fetchImpl)
+    const dl = await downloadTo(resultUrl, absPath(this.root, rel), this.o.fetchImpl, isVideo(j) ? 'video' : 'image')
     await this.finalize(j, rel, n, dl)
   }
 
@@ -401,7 +407,7 @@ export class JobService {
     const version = Version.parse({
       id: randomUUID(),
       n,
-      stage: j.target.type === 'shot' && j.target.stage !== 'image' ? 'conti' : 'image',
+      stage: j.target.type === 'shot' ? stageOf(j.target) : 'image',
       file: rel,
       sha256: img.sha256,
       w: img.w,
@@ -486,7 +492,7 @@ export class JobService {
 
   // ── 파일명·버전 ─────────────────────────────────────────────────────────
   private async targetFile(j: JobRecord, url: string): Promise<{ rel: string; n: number }> {
-    const ext = extOf(url)
+    const ext = isVideo(j) ? (/^(mp4|mov)$/.test(extOf(url)) ? extOf(url) : 'mp4') : extOf(url)
     if (j.target.type === 'shot' && j.target.grid) {
       const t = j.target
       const dir = `${t.stage === 'image' ? PROJECT_DIRS.image(t.ep, t.seq) : PROJECT_DIRS.conti(t.ep, t.seq)}/_grid`
@@ -496,11 +502,11 @@ export class JobService {
     }
     if (j.target.type === 'shot') {
       const t = j.target
-      const stage = t.stage === 'image' ? 'image' : 'conti'
+      const stage = stageOf(t)
       const shot = this.o.store.getSequence(t.seq)?.shots.find((s) => s.id === t.shotId)
-      const recorded = Math.max(0, ...(shot?.panels.flatMap((p) => p.versions[stage].map((v) => v.n)) ?? []))
-      // 이미지 단계는 {EP}/Image/{SEQ}/ (기존 GenConti2Img 와 같은 자리), 콘티는 {EP}/Conti/{SEQ}/
-      const dir = stage === 'image' ? PROJECT_DIRS.image(t.ep, t.seq) : PROJECT_DIRS.conti(t.ep, t.seq)
+      const recorded = Math.max(0, ...(shot?.panels.flatMap((p) => (p.versions[stage] ?? []).map((v) => v.n)) ?? []))
+      // 이미지 단계는 {EP}/Image/{SEQ}/ (기존 GenConti2Img 와 같은 자리), 콘티는 {EP}/Conti/{SEQ}/, 영상은 {EP}/Video/{SEQ}/ (단위 첫 컷 번호)
+      const dir = stage === 'image' ? PROJECT_DIRS.image(t.ep, t.seq) : stage === 'video' ? PROJECT_DIRS.video(t.ep, t.seq) : PROJECT_DIRS.conti(t.ep, t.seq)
       const n = await nextFree(absPath(this.root, dir), recorded + 1, (v) => shotFileName({ seq: t.seq, shot: t.shotNo, v, ext }))
       return { rel: `${dir}/${shotFileName({ seq: t.seq, shot: t.shotNo, v: n, ext })}`, n }
     }
@@ -522,8 +528,8 @@ export class JobService {
       const shot = seq?.shots.find((s) => s.id === t.shotId)
       if (!seq || !shot) throw new Error(`샷이 사라졌습니다: ${t.seq} ${t.shotNo} (파일은 ${version.file})`)
       const panels = shot.panels.length ? shot.panels.map((p) => ({ ...p })) : [{ id: randomUUID(), index: 0, annotations: [], versions: { conti: [], image: [] } }]
-      const stage = t.stage === 'image' ? 'image' : 'conti'
-      panels[0] = { ...panels[0], versions: { ...panels[0].versions, [stage]: [...panels[0].versions[stage], version] } }
+      const stage = stageOf(t)
+      panels[0] = { ...panels[0], versions: { ...panels[0].versions, [stage]: [...(panels[0].versions[stage] ?? []), version] } }
       const stages: Shot['stages'] = { ...shot.stages, [stage]: { ...shot.stages[stage], status: 'review', currentVersionId: version.id, inputHash: j.inputHash, lastJobId: j.id, updatedAt: Date.now() } }
       // 콘티가 새로 바뀌었는데 그 콘티로 만든 이미지가 이미 있으면, 이미지는 재생성 필요
       if (stage === 'conti' && shot.stages.image.currentVersionId) stages.image = { ...shot.stages.image, status: 'stale', updatedAt: Date.now() }
@@ -543,7 +549,7 @@ export class JobService {
   private async restoreShotStage(j: JobRecord) {
     const t = j.target as Extract<JobTarget, { type: 'shot' }>
     const ids = t.grid ? t.grid.shotIds : [t.shotId]
-    const stage = t.stage === 'image' ? 'image' : 'conti'
+    const stage = stageOf(t)
     for (const id of ids) {
       const shot = this.o.store.getSequence(t.seq)?.shots.find((s) => s.id === id)
       if (!shot || !['queued', 'running'].includes(shot.stages[stage].status)) continue
@@ -556,16 +562,19 @@ export class JobService {
     const seq = this.o.store.getSequence(t.seq)
     const shot = seq?.shots.find((s) => s.id === t.shotId)
     if (!seq || !shot) return
-    const stage = t.stage === 'image' ? 'image' : 'conti'
+    const stage = stageOf(t)
     if (shot.stages[stage].status === status) return
     await this.o.store.updateShot(t.seq, t.shotId, { stages: { ...shot.stages, [stage]: { ...shot.stages[stage], status, lastJobId: j.id, updatedAt: Date.now() } } })
   }
 }
 
+const stageOf = (t: { stage?: 'conti' | 'image' | 'video' }): 'conti' | 'image' | 'video' => t.stage ?? 'conti'
+const isVideo = (j: JobRecord) => j.target.type === 'shot' && j.target.stage === 'video'
+
 function extOf(url: string): string {
   try {
     const e = new URL(url).pathname.split('.').pop()?.toLowerCase() ?? 'png'
-    return /^(png|jpe?g|webp)$/.test(e) ? e : 'png'
+    return /^(png|jpe?g|webp|mp4|mov)$/.test(e) ? e : 'png'
   } catch {
     return 'png'
   }

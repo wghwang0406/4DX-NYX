@@ -27,6 +27,8 @@ const FAKE = join(here, '..', 'test', 'fake-higgsfield.mjs')
 const FAKE_CODEX = join(here, '..', 'test', 'fake-codex.mjs')
 // 1x1 PNG + 64 바이트 패딩(다운로더 최소 크기)
 const PNG = Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'), Buffer.alloc(64)])
+// MP4 머리(ftyp 상자) + 패딩 — 다운로더는 형식만 본다
+const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom', 'ascii'), Buffer.alloc(80)])
 
 let models: ModelTable
 let http: Server
@@ -38,7 +40,10 @@ beforeAll(async () => {
   await chmod(FAKE, 0o755)
   http = createServer((req, res) => {
     served++
-    if (req.url?.startsWith('/result/')) {
+    if (req.url?.startsWith('/result/') && req.url.endsWith('.mp4')) {
+      res.writeHead(200, { 'content-type': 'video/mp4' })
+      res.end(MP4)
+    } else if (req.url?.startsWith('/result/')) {
       res.writeHead(200, { 'content-type': 'image/png' })
       res.end(PNG)
     } else {
@@ -660,6 +665,91 @@ describe('image stage (콘티 → 최종 이미지)', () => {
     shot = store.getSequence('S41')!.shots.find((x) => x.no === '0030')!
     expect(shot.panels[0].versions.conti.map((v) => v.n)).toEqual([1, 2])
     expect(shot.stages.image.status).toBe('stale')
+  })
+})
+
+describe('video stage (영상)', () => {
+  async function withFrames(name: string) {
+    const { root, store } = await makeProject(name)
+    // 0020·0030·0040 에 최종 이미지 — 시작·가운데·끝 프레임
+    for (const no of ['0020', '0030', '0040']) {
+      const seq = store.getSequence('S41')!
+      const shot = seq.shots.find((x) => x.no === no)!
+      const rel = `EP01/Image/S41/S41_${no}_v1.png`
+      await mkdir(join(root, 'EP01/Image/S41'), { recursive: true })
+      await writeFile(join(root, rel), PNG)
+      const v = { id: `iv-${no}`, n: 1, stage: 'image' as const, file: rel, source: 'generated' as const, createdAt: 1 }
+      await store.updateShot('S41', shot.id, { toVideo: true, panels: [{ id: `p-${no}`, index: 0, annotations: [], versions: { conti: [], image: [v] } }], stages: { ...shot.stages, image: { status: 'review', currentVersionId: v.id } } } as never)
+    }
+    return { root, store }
+  }
+
+  it('plans one job per unit: Kling start frame only, Seedance multishot start/middle/end, Cinedance sections, dialogue verbatim', async () => {
+    const { store } = await withFrames('vid-plan')
+    await store.updateShot('S41', 'c', { fovDeg: 29, cameraMove: 'static' } as never)
+    let r = await planRequest({ store, models }, 'video_generate', { seq: 'S41', units: ['0030'] }, 'approved')
+    expect(r.plans).toHaveLength(1)
+    const k = r.plans[0]
+    expect(k).toMatchObject({ kind: 'video_generate', model: 'kling3_0', target: { stage: 'video', shotNo: '0030', unitNos: ['0030'] } })
+    expect(k.refs).toEqual([{ file: 'EP01/Image/S41/S41_0030_v1.png', label: '0030 시작 프레임', role: 'start' }])
+    expect(k.params).toMatchObject({ aspect_ratio: '16:9', mode: 'std', sound: 'on' })
+    const heads = k.prompt.split('\n\n').map((b) => b.split('\n')[0])
+    expect(heads).toEqual(['SCENE CONTEXT', 'ACTIVE REFERENCES', 'FIRST FRAME AND SPATIAL BLOCKING', 'FORMAT MODE', 'OPTICS', 'CAMERA', 'ACTION TIMING', 'PHYSICS', 'STYLE', 'AUDIO', 'POSITIVE CONSTRAINTS'])
+    expect(k.prompt).toContain('@해수: 28yo lean female detective')
+    expect(k.prompt).toContain('29° diagonal field of view')
+    expect(k.prompt).not.toMatch(/\b\d{2,3}\s?mm\b/)
+    expect(k.prompt).toContain('@해수 speaks in Korean, exactly: "여기서 멈춰."')
+    expect(k.prompt).toContain('SINGLE CONTINUOUS TAKE')
+    // 흐름 영문화가 없으면 경고
+    expect(k.lint.join()).toMatch(/흐름 영문화/)
+    // 0020–0040 멀티샷 → 키프레임 3장 → Seedance, 시작·끝 + 가운데는 레퍼런스
+    await store.groupShots('S41', ['b', 'c', 'd'], { video: 'multishot', image: 'each' } as never)
+    const seq = store.getSequence('S41')!
+    const anchor = seq.shots.find((x) => x.id === 'b')!
+    await store.updateShot('S41', 'b', { videoPlan: { ...(anchor.videoPlan ?? {}), refs: [], sound: true, noteKo: '', slotsEn: { key: 'x', sceneEn: 'A detective stops a truck at dawn.', blockingEn: '', actionTimingEn: '0.0s to 2.0s: truck brakes.', physicsEn: '', lightingEn: 'Cold dawn light from screen left.', audioEn: '' } } } as never)
+    r = await planRequest({ store, models }, 'video_generate', { seq: 'S41', units: ['0020'] }, 'approved')
+    const m = r.plans[0]
+    expect(m.model).toBe('seedance_2_0')
+    expect(m.target).toMatchObject({ shotNo: '0020', unitNos: ['0020', '0030', '0040'] })
+    expect(m.refs.map((x) => [x.file.split('/').pop(), x.role])).toEqual([
+      ['S41_0020_v1.png', 'start'],
+      ['S41_0040_v1.png', 'end'],
+      ['S41_0030_v1.png', undefined],
+    ])
+    if (process.env.SHOW_PROMPT) console.log(m.prompt)
+    expect(m.prompt).toContain('CONTROLLED MULTI-SHOT SEQUENCE, 3 shots')
+    expect(m.prompt).toContain('HARD CUTS only at')
+    expect(m.prompt).toContain('A detective stops a truck at dawn.')
+    expect(m.prompt).toContain('Cold dawn light from screen left.')
+    // 파일럿 = 첫 영상만, 나머지는 후속
+    r = await planRequest({ store, models }, 'video_generate', { seq: 'S41', units: ['0020', '0010'] }, 'pilot')
+    expect(r.plans).toHaveLength(1)
+    expect(r.rest).toMatchObject({ count: 1, args: { units: ['0010'] } })
+    // Cinematic Studio 는 아직 막는다
+    await store.updateShot('S41', 'b', { videoPlan: { ...store.getSequence('S41')!.shots.find((x) => x.id === 'b')!.videoPlan!, model: 'cinematic_studio_3_0' } } as never)
+    await expect(planRequest({ store, models }, 'video_generate', { seq: 'S41', units: ['0020'] }, 'approved')).rejects.toThrow(/아직 이 앱에서/)
+  })
+
+  it('JobService: --start-image/--end-image flags, mp4 saved to EP/Video/SEQ, versions.video + stages.video on the unit anchor', async () => {
+    const { root, store } = await withFrames('vid-jobs')
+    await store.groupShots('S41', ['b', 'c'], { video: 'multishot', image: 'each' } as never)
+    const fakeDir = await mkdtemp(join(tmpdir(), 'fakehf-'))
+    const cli = new RealHiggsfieldCli({ bin: await fakeBin(fakeDir), env: { ...process.env, FAKE_HF_DIR: fakeDir, FAKE_HF_URL: httpUrl } })
+    const svc = new JobService({ store, cli, pollMs: 30 })
+    await svc.init()
+    const r = await planRequest({ store, models }, 'video_generate', { seq: 'S41', units: ['0020'] }, 'approved')
+    expect(r.plans[0].model).toBe('kling3_0')
+    await svc.submit('req-v', r.plans)
+    const w = await svc.waitRequest('req-v', 15_000)
+    expect(w.jobs.map((j) => [j.status, j.outFile])).toEqual([['done', 'EP01/Video/S41/S41_0020_v1.mp4']])
+    expect(await readdir(join(root, 'EP01', 'Video', 'S41'))).toContain('S41_0020_v1.mp4')
+    const log = await readFile(join(fakeDir, 'calls.log'), 'utf8')
+    expect(log).toMatch(/generate create kling3_0 --aspect_ratio 16:9 --duration \d+ --mode std --sound on --start-image [0-9a-f-]+ --end-image [0-9a-f-]+/)
+    const shot = store.getSequence('S41')!.shots.find((x) => x.no === '0020')!
+    expect(shot.panels[0].versions.video?.[0]).toMatchObject({ stage: 'video', n: 1, file: 'EP01/Video/S41/S41_0020_v1.mp4' })
+    expect(shot.stages.video).toMatchObject({ status: 'review', currentVersionId: shot.panels[0].versions.video?.[0].id })
+    // 이미지는 그대로
+    expect(shot.stages.image.status).toBe('review')
   })
 })
 

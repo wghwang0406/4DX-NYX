@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 // 가짜 결과 이미지 서버 — fake-higgsfield.mjs 의 result_url 이 가리키는 곳. 요청마다 색이 다른 1280x720 PNG 를 만든다.
+// .mp4 요청은 1초짜리 영상 (ffmpeg 가 있으면 재생되는 mp4, 없으면 형식 머리만 맞춘 바이트).
 //   node tools/fake-result-server.mjs [port]  → stdout 에 URL 한 줄
 import { createServer } from 'node:http'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 
 const W = 1280
@@ -49,11 +54,25 @@ function png(seed) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))])
 }
 
+function mp4() {
+  try {
+    const out = join(mkdtempSync(join(tmpdir(), 'fake-mp4-')), 'v.mp4')
+    const r = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=24:duration=1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out])
+    if (r.status === 0) return readFileSync(out)
+  } catch {}
+  return Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom', 'ascii'), Buffer.alloc(80)])
+}
+const MP4 = mp4()
+
 let n = 0
 const server = createServer((req, res) => {
   if (!req.url?.startsWith('/result/')) {
     res.writeHead(404)
     return res.end()
+  }
+  if (req.url.endsWith('.mp4')) {
+    res.writeHead(200, { 'content-type': 'video/mp4' })
+    return res.end(MP4)
   }
   n++
   res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=31536000, immutable' })

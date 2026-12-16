@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, ChevronDown, ChevronRight, Clapperboard, Coins, Plus, X } from 'lucide-react'
-import { ASSET_VIEWS, VIDEO_MODELS, sentUnits, videoUnits, type Asset, type Sequence, type VideoModel, type VideoUnit } from '@conti/domain'
+import { ASSET_VIEWS, VIDEO_GEN_READY, VIDEO_MODELS, autoFlowKo, sentUnits, videoUnits, type Asset, type Sequence, type VideoModel, type VideoUnit } from '@conti/domain'
 import { fileUrl } from '../data/adapters'
 import { useProject } from '../state/project'
 import { GROUP_COLORS } from '../components/Timeline'
@@ -11,24 +11,10 @@ const FORMAT_LABEL = { single: '컷', multishot: '멀티샷', oneTake: '한 테�
 const STATUS_LABEL: Record<string, string> = { none: '아직 없음', queued: '대기', running: '생성 중', review: '확인 필요', done: '완료', stale: '재생성 필요', failed: '실패' }
 const clean = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')
 
-/** 자동 흐름 — 형식(GenVideo FORMAT MODE) + 컷별 시간·내용. 사람이 고쳐 쓰면 plan.noteKo 에 그 글 전체가 남고, 영문 프롬프트는 생성 때 이 글로 Cinedance 규격에 맞춰 쓴다 */
-function autoFlow(u: VideoUnit): string[] {
-  const lines = [`형식: ${u.format === 'single' ? '한 컷' : u.format === 'multishot' ? `멀티샷 ${u.shots.length}컷 — 한 영상 안에서 컷이 바뀜` : `한 테이크 — ${u.shots.length}컷을 끊김 없이 카메라가 이어 감`}`]
-  const total = u.shots.reduce((n, s) => n + (s.durationSec ?? 2.5), 0) || 1
-  let t = 0
-  for (const s of u.shots) {
-    const d = ((s.durationSec ?? 2.5) / total) * u.durationSec
-    const what = s.dialogue[0]?.text ? `"${s.dialogue[0].text}"` : s.actionKo
-    lines.push(`${t.toFixed(1)}–${(t + d).toFixed(1)}초  ${s.no}  ${what || '—'}`)
-    t += d
-  }
-  return lines
-}
-
 /**
  * 최종 VIDEO — 영상 단위(컷 / 멀티샷·한 테이크 묶음)마다 모델·길이·소리·시작/끝 프레임·레퍼런스·연출 메모를 정한다.
  * 모델은 비우면 자동(Kling 3.0 기본, 키프레임 3장+·레퍼런스·21:9 면 Seedance). 예상 크레딧은 generate cost(무료)로.
- * 영상 생성 자체는 아직 보류 — 버튼만 있다.
+ * [영상 생성] = 보낸 영상 전부, 펼친 칸의 [이 영상 만들기] = 하나 → 채팅의 승인 카드(예상 크레딧) → 승인해야 Higgsfield 로 간다.
  */
 /**
  * 레퍼런스 직접 고르기 — 이 에피소드의 모든 에셋(등장체·배경·소품)의 뷰 이미지. 자동 추천 말고 원하는 것을 넣는다.
@@ -100,7 +86,7 @@ function AssetRefPicker({ assets, chosen, onAdd }: { assets: Asset[]; chosen: st
  * [자동 흐름으로] = 고친 글을 버리고 지금 묶음·컷 길이로 다시 채움.
  */
 function FlowEditor({ unit, onSave }: { unit: VideoUnit; onSave: (noteKo: string) => void }) {
-  const auto = autoFlow(unit).join('\n')
+  const auto = autoFlowKo(unit).join('\n')
   const saved = unit.plan.noteKo.trim()
   const [text, setText] = useState(saved || auto)
   const custom = !!saved
@@ -170,7 +156,7 @@ function VideoPreview({ sequence, unit }: { sequence: Sequence; unit?: VideoUnit
           <>
             <img src={fileUrl(unit.keyframes[0])} alt="" className="max-h-full max-w-full object-contain opacity-60" draggable={false} />
             <div className="absolute inset-x-0 bottom-3 text-center text-[12px] text-white/80" data-testid="video-empty">
-              아직 영상이 없습니다 — 영상 생성은 보류 중입니다 (지금은 시작 프레임)
+              아직 영상이 없습니다 — [영상 생성] 을 누르면 승인 카드가 뜹니다 (지금은 시작 프레임)
             </div>
           </>
         ) : (
@@ -205,6 +191,8 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
   const [est, setEst] = useState<{ units: Array<{ id: string; credits?: number; error?: string }>; total: number; balance?: number } | null>(null)
   const [estBusy, setEstBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [asking, setAsking] = useState<string | null>(null)
+  const [asked, setAsked] = useState<string | null>(null)
 
   useEffect(() => {
     void window.conti.api.assets.list(sequence.ep).then(setAssets).catch(() => setAssets([]))
@@ -240,6 +228,26 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
           .map((v) => ({ file: v.file, label: a.tag })),
       )
   }
+  /** 영상 생성 요청 → 채팅에 승인 카드 (흐름 영문화가 먼저 돌아 몇 초 걸릴 수 있다) */
+  const make = async (list: VideoUnit[], key: string) => {
+    setErr(null)
+    setAsked(null)
+    const blocked = list.filter((u) => !VIDEO_GEN_READY.has(u.model) || !u.keyframes.length)
+    if (blocked.length) {
+      const u = blocked[0]
+      setErr(`${u.shots[0].no}: ${!u.keyframes.length ? '시작 프레임이 없습니다 — 스토리보드나 이미지를 먼저 만드세요' : `${VIDEO_MODELS[u.model].label} 는 아직 이 앱에서 만들 수 없습니다 — Kling 3.0 / Seedance 를 고르세요`}`)
+      return
+    }
+    setAsking(key)
+    try {
+      await window.conti.agent.requestSpend('video_generate', { seq: sequence.seq, units: list.map((u) => u.shots[0].no) })
+      setAsked(`영상 ${list.length}개 승인 카드를 오른쪽 채팅에 띄웠습니다 — 예상 크레딧을 보고 [승인] 하면 만들기 시작합니다`)
+    } catch (e) {
+      setErr(clean(e))
+    } finally {
+      setAsking(null)
+    }
+  }
   const durTotal = units.reduce((n, u) => n + u.durationSec, 0)
   const withWarn = units.filter((u) => u.warnings.length).length
 
@@ -257,12 +265,26 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
           <button data-testid="video-estimate" disabled={estBusy || !units.length} onClick={() => void estimate()} className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-[12.5px] hover:bg-panel-2 disabled:opacity-50" title="모델·길이·화면비로 예상 크레딧을 묻는다 (generate cost — 크레딧 0)">
             <Coins size={14} /> {estBusy ? '확인 중…' : est ? `예상 ${est.total} 크레딧${est.balance != null ? ` · 잔액 ${est.balance}` : ''}` : '예상 크레딧'}
           </button>
-          <button disabled className="flex items-center gap-2 rounded-md bg-accent px-3 py-1.5 text-[12.5px] font-medium text-white opacity-50" title="영상 생성은 잠시 보류 중입니다 — 설정은 저장돼 그대로 쓰입니다">
-            <Clapperboard size={14} /> 영상 생성 — 보류
+          <button
+            data-testid="video-generate"
+            disabled={!units.length || !!asking}
+            onClick={() => void make(units, 'all')}
+            className="flex items-center gap-2 rounded-md bg-accent px-3 py-1.5 text-[12.5px] font-medium text-white hover:brightness-110 disabled:opacity-50"
+            title="보낸 영상 전부 — 채팅의 승인 카드에서 예상 크레딧을 보고 승인하면 Higgsfield 로 만듭니다"
+          >
+            <Clapperboard size={14} /> {asking === 'all' ? '준비 중…' : `영상 생성 (${units.length})`}
           </button>
         </div>
       </section>
       {err && <div className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-[12px] text-red-300">{err}</div>}
+      {asked && (
+        <div data-testid="video-asked" className="flex items-center justify-between gap-2 rounded-md border border-accent/40 bg-accent-soft/40 px-3 py-2 text-[12px]">
+          <span>{asked}</span>
+          <button onClick={() => setAsked(null)} className="shrink-0 text-muted hover:text-ink">
+            <X size={13} />
+          </button>
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 flex-col">
       <SplitPane storageKey="split.video" initial={0.6} min={0.35} max={0.8}>
       <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-line bg-panel">
@@ -337,8 +359,9 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                       {defaultModel ? `기본 (${VIDEO_MODELS[defaultModel].label})` : '기본 (자동)'}
                     </button>
                     {(Object.keys(VIDEO_MODELS) as VideoModel[]).map((m) => (
-                      <button key={m} data-video-model={m} onClick={() => set(u, { model: m })} className={`rounded-md border px-2 py-0.5 ${u.plan.model === m ? 'border-accent bg-accent/15' : 'border-line text-muted hover:text-ink'}`}>
+                      <button key={m} data-video-model={m} onClick={() => set(u, { model: m })} title={VIDEO_GEN_READY.has(m) ? undefined : '이 모델은 아직 이 앱에서 생성하지 못합니다 (설정만 저장)'} className={`rounded-md border px-2 py-0.5 ${u.plan.model === m ? 'border-accent bg-accent/15' : 'border-line text-muted hover:text-ink'} ${VIDEO_GEN_READY.has(m) ? '' : 'opacity-60'}`}>
                         {VIDEO_MODELS[m].label}
+                        {VIDEO_GEN_READY.has(m) ? '' : ' · 곧'}
                       </button>
                     ))}
                     <span className="text-[11px] text-muted">
@@ -400,6 +423,18 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
                   </div>
                   <span className="pt-1 text-muted">흐름 · 연출</span>
                   <FlowEditor key={`${u.id}:${u.shots.length}:${u.format}`} unit={u} onSave={(noteKo) => set(u, { noteKo })} />
+                  <span />
+                  <div>
+                    <button
+                      data-testid="video-make-one"
+                      disabled={!!asking}
+                      onClick={() => void make([u], u.id)}
+                      className="flex items-center gap-1.5 rounded-md border border-accent/60 px-3 py-1 text-[12px] hover:bg-accent/15 disabled:opacity-50"
+                      title="이 영상 하나만 — 승인 카드에서 예상 크레딧을 보고 승인"
+                    >
+                      <Clapperboard size={13} /> {asking === u.id ? '준비 중…' : '이 영상 만들기'}
+                    </button>
+                  </div>
                   {u.warnings.length > 0 && (
                     <>
                       <span className="pt-1 text-amber-400">확인</span>

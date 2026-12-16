@@ -2,7 +2,7 @@
 // 가짜 higgsfield CLI — 크레딧 0 으로 JobService 전체 흐름을 돌린다 (플랜 §12).
 // 상태는 FAKE_HF_DIR 아래 JSON 파일. 환경변수로 동작을 바꾼다:
 //   FAKE_HF_POLLS=N      N 번째 get 에서 completed (기본 2)
-//   FAKE_HF_RESULT=URL   result_url (기본 FAKE_HF_URL + /result/<id>.png)
+//   FAKE_HF_RESULT=URL   result_url (기본 FAKE_HF_URL + /result/<id>.png, 영상 모델은 .mp4)
 //   FAKE_HF_FAIL=create  create 가 exit 4 로 실패 / =status 로 하면 get 이 failed 반환 / =crash 면 create 가 기록만 하고 죽는다
 import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -85,7 +85,8 @@ if (g1 === 'account' && g2 === 'status') {
   if (process.env.FAKE_HF_FAIL === 'status') job.status = 'failed'
   else if (job.polls >= need) {
     job.status = 'completed'
-    job.result_url = process.env.FAKE_HF_RESULT ?? `${process.env.FAKE_HF_URL ?? 'http://127.0.0.1:1'}/result/${id}.png`
+    const ext = /^(kling|seedance|cinematic_studio_video|cinematic_studio_3)/.test(job.job_type) ? 'mp4' : 'png'
+    job.result_url = process.env.FAKE_HF_RESULT ?? `${process.env.FAKE_HF_URL ?? 'http://127.0.0.1:1'}/result/${id}.${ext}`
   } else job.status = 'running'
   writeFileSync(p, JSON.stringify(job))
   const { polls, ...pub } = job

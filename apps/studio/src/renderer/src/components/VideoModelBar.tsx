@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Clapperboard } from 'lucide-react'
-import { VIDEO_MODELS, videoUnits, type Sequence, type VideoModel } from '@conti/domain'
+import { VIDEO_GEN_READY, VIDEO_MODELS, videoUnits, type Sequence, type VideoModel } from '@conti/domain'
 import { useProject } from '../state/project'
 
 /**
@@ -36,6 +36,7 @@ export default function VideoModelBar({ sequence, shotNo }: { sequence: Sequence
           {(Object.keys(VIDEO_MODELS) as VideoModel[]).map((m) => (
             <option key={m} value={m}>
               {VIDEO_MODELS[m].label}
+              {VIDEO_GEN_READY.has(m) ? '' : ' (아직 생성 안 됨)'}
             </option>
           ))}
         </select>

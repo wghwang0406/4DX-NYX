@@ -451,6 +451,51 @@ function createWindow(): BrowserWindow {
           await wait(700)
           r.refsSaved = (((await shot('0020')).videoPlan as { refs?: string[] } | undefined)?.refs ?? []).length
           await snap('split-video')
+          // 영상 생성 — [이 영상 만들기] → 승인 카드(흐름 영문화·예상 크레딧) → 승인 → 가짜 Higgsfield → mp4 버전 → 플레이어
+          const h = ipcHandle!.agentHost()!
+          r.genButton = await js(`document.querySelector('[data-testid=video-generate]')?.textContent`)
+          await js(`document.querySelector('[data-testid=video-make-one]').click()`)
+          let vreq: ReturnType<typeof h.spendList>[number] | undefined
+          for (let i = 0; i < 40 && !vreq; i++) {
+            vreq = h.spendList().find((x) => x.kind === 'video_generate' && x.status === 'awaiting_approval')
+            if (!vreq) await wait(250)
+          }
+          r.videoAsked = await js(`document.querySelector('[data-testid=video-asked]')?.textContent ?? null`)
+          r.videoCard = await js(`[...document.querySelectorAll('div')].some(d => d.textContent.trim().startsWith('영상 1개 생성'))`)
+          if (vreq) {
+            const pv = await h.spendPreview(vreq.requestId)
+            r.videoPreview = { count: pv.count, model: pv.items[0]?.model, target: pv.items[0]?.target, refs: pv.items[0]?.refs, heads: pv.items[0]?.prompt.split('\n\n').map((b) => b.split('\n')[0]), fakeScene: pv.items[0]?.prompt.includes('[fake] scene'), lint: pv.items[0]?.lint }
+            r.slotsSaved = !!((await shot('0020')).videoPlan as { slotsEn?: unknown } | undefined)?.slotsEn
+            await snap('video-card')
+            await h.spendDecide(vreq.requestId, 'approved')
+            for (let i = 0; i < 150 && !['done', 'failed'].includes(h.spendList().find((x) => x.requestId === vreq!.requestId)?.status ?? ''); i++) await wait(300)
+            r.videoRequest = h.spendList().find((x) => x.requestId === vreq!.requestId)?.status
+            r.videoJobs = h.jobs(vreq.requestId).map((j) => `${j.status}:${j.outFile ?? j.error}`)
+            const v0020 = await shot('0020')
+            r.videoVersions = ((v0020.panels as Array<{ versions: { video?: Array<{ file: string }> } }>)[0].versions.video ?? []).map((v) => v.file)
+            r.videoStage = (v0020.stages as { video: { status: string } }).video.status
+            r.videoPlayer = await until(`!!document.querySelector('[data-testid=video-player]')`, 4000)
+            r.hfCall = (await readFile(join(process.env.FAKE_HF_DIR ?? '', 'calls.log'), 'utf8').catch(() => '')).split('\n').filter((l) => l.startsWith('generate create seedance') || l.startsWith('generate create kling')).map((l) => l.replace(/[0-9a-f-]{36}/g, 'ID'))
+            await snap('video-made')
+          }
+          // 이미지 탭에서 영상 체크 → 알림 줄 → [영상 만들기] = 카드 / [Video 에서 보기]
+          await nav('Storyboard / Image')
+          await until(`!!document.querySelector('[data-picture-tab=image]')`, 3000)
+          await js(`document.querySelector('[data-picture-tab=image]').click()`)
+          await until(`!!document.querySelector('[data-shot-row="0050"]')`, 3000)
+          await js(`document.querySelector('[data-shot-row="0050"] [data-testid=row-video]').click()`)
+          r.videoNote = await until(`!!document.querySelector('[data-testid=video-note]')`, 3000)
+          r.videoNoteText = await js(`document.querySelector('[data-testid=video-note]')?.textContent`)
+          r.videoMakeBtn = await js(`document.querySelector('[data-testid=video-make]')?.textContent`)
+          await snap('video-note')
+          const before = h.spendList().length
+          await js(`document.querySelector('[data-testid=video-note-make]').click()`)
+          for (let i = 0; i < 40 && h.spendList().length === before; i++) await wait(250)
+          const req2 = h.spendList().slice(-1)[0]
+          r.noteRequest = req2 && { kind: req2.kind, count: req2.count, shots: req2.shots }
+          if (req2) await h.spendDecide(req2.requestId, 'rejected')
+          await js(`document.querySelector('[data-testid=video-note-open]')?.click()`)
+          r.openedVideo = await until(`!!document.querySelector('[data-testid=video-view]')`, 3000)
         } catch (e) {
           r.error = String((e as Error).stack ?? e)
         }

@@ -1,6 +1,7 @@
-import { Fragment, useState } from 'react'
-import { Images, Brush, Clapperboard } from 'lucide-react'
-import type { FrameKind, Sequence, Shot, ShotSize } from '@conti/domain'
+import { Fragment, useMemo, useState } from 'react'
+import { Images, Brush, Clapperboard, Play } from 'lucide-react'
+import { sentUnits, videoUnits, type FrameKind, type Sequence, type Shot, type ShotSize } from '@conti/domain'
+import { useProject } from '../state/project'
 import { GROUP_COLORS } from './Timeline'
 import ShotEditor from './ShotEditor'
 
@@ -24,13 +25,15 @@ interface Props {
   onSelect: (no: string) => void
   /** 화면 안 탭 — 스토리보드(흑백 스케치) / 이미지(룩 스타일 완성). 같은 컷들, 그림·생성만 다르다 */
   tab: FrameKind
+  /** Video 화면으로 */
+  onOpenVideo?: () => void
 }
 
 /**
  * Storyboard / Image 샷 표 — 두 탭 모두 모든 컷. 탭이 정하는 것: 그림 칸 상태, [스토리보드 전체 생성] / [이미지 전체 생성].
  * 두 탭 모두 '영상' 칸 — 체크한 컷만 Video 로 간다(전부는 [영상 전체 선택]). 이미지가 없는 컷은 보드 그림이 시작 프레임. 이미지는 스케치가 있으면 그 구도를 따라 그린다. 셀을 고치면 바로 저장된다.
  */
-export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Props) {
+export default function ShotTable({ sequence, selectedShot, onSelect, tab, onOpenVideo }: Props) {
   const [editing, setEditing] = useState<{ id: string; field: 'actionKo' } | null>(null)
   // 고른 컷을 한 번 더 누르면 펼친 칸을 닫는다 (다른 컷을 고르면 다시 펼침)
   const [folded, setFolded] = useState<string | null>(null)
@@ -38,6 +41,12 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
   const isImage = tab === 'image'
   const shots = sequence.shots.filter((s) => !s.deleted)
   const sent = shots.filter((s) => s.toVideo).length
+  // 보낸 컷이 든 영상 단위 (멀티샷 묶음은 한 개) — Video 화면과 같은 규칙
+  const { project } = useProject()
+  const units = useMemo(() => sentUnits(sequence, videoUnits(sequence, project?.defaults.aspect ?? '16:9', project?.defaults.videoModel)), [sequence, project?.defaults.aspect, project?.defaults.videoModel])
+  // 영상으로 보낸 직후 알림 줄 — [영상 만들기] / [Video 에서 보기]
+  const [videoNote, setVideoNote] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
   const statusOf = (s: Shot) => s.stages[isImage ? 'image' : 'conti'].status
   const needs = shots.filter((s) => ['none', 'prompt_ready', 'stale', 'failed'].includes(statusOf(s)))
   const style = 'sketch' as const // 스토리보드는 흑백 스케치
@@ -79,8 +88,24 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
     try {
       const ids = list.filter((s) => !!s.toVideo !== on).map((s) => s.id)
       if (ids.length) await window.conti.api.sequence.setToVideo(sequence.seq, ids, on)
+      if (on && ids.length) setVideoNote(`${ids.length === 1 ? list.find((s) => s.id === ids[0])?.no : `${ids.length}컷`} → 영상`)
+      else if (!on && sent - ids.length <= 0) setVideoNote(null)
     } catch (e) {
       setErr((e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, ''))
+    }
+  }
+
+  /** 보낸 영상 전부 → 채팅에 승인 카드 (예상 크레딧, 승인해야 생성) */
+  async function makeVideos() {
+    setErr(null)
+    setAsking(true)
+    try {
+      await window.conti.agent.requestSpend('video_generate', { seq: sequence.seq, units: units.map((u) => u.shots[0].no) })
+      setVideoNote(`영상 ${units.length}개 승인 카드를 오른쪽 채팅에 띄웠습니다 — [승인] 하면 만들기 시작`)
+    } catch (e) {
+      setErr((e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, ''))
+    } finally {
+      setAsking(false)
     }
   }
 
@@ -118,6 +143,15 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
             <Clapperboard size={12} /> {sent === shots.length && shots.length ? '영상 전체 해제' : '영상 전체 선택'} <span className="text-muted">({sent}/{shots.length})</span>
           </button>
           <button
+            data-testid="video-make"
+            disabled={!units.length || asking}
+            onClick={() => void makeVideos()}
+            className="flex items-center gap-1 rounded-md border border-accent/60 px-2 py-1 text-[11.5px] text-ink hover:bg-accent/15 disabled:opacity-40"
+            title="체크한 컷으로 영상 만들기 — 승인 카드에서 예상 크레딧을 보고 승인"
+          >
+            <Play size={12} /> {asking ? '준비 중…' : `영상 만들기${units.length ? ` (${units.length})` : ''}`}
+          </button>
+          <button
             data-testid="make-by-kind"
             disabled={!needs.length}
             onClick={() => void generate(needs.map((s) => s.no))}
@@ -128,6 +162,25 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
           </button>
         </span>
       </div>
+      {videoNote && units.length > 0 && (
+        <div data-testid="video-note" className="flex flex-wrap items-center gap-2 border-t border-accent/40 bg-accent-soft/40 px-3 py-1.5 text-[11.5px]">
+          <Clapperboard size={13} className="text-accent" />
+          <span className="min-w-0 flex-1 truncate">
+            {videoNote} · 대기 {units.length}개
+          </span>
+          <button data-testid="video-note-make" disabled={asking} onClick={() => void makeVideos()} className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-medium text-white hover:brightness-110 disabled:opacity-50">
+            영상 만들기
+          </button>
+          {onOpenVideo && (
+            <button data-testid="video-note-open" onClick={onOpenVideo} className="rounded-md border border-line px-2 py-0.5 text-[11px] hover:text-ink">
+              Video 에서 보기
+            </button>
+          )}
+          <button onClick={() => setVideoNote(null)} className="text-muted hover:text-ink">
+            닫기
+          </button>
+        </div>
+      )}
       {sentNote && (
         <div data-testid="to-image-note" className="flex items-center justify-between gap-2 border-t border-line/60 px-3 py-1 text-[11px] text-accent">
           <span className="truncate" title={sentNote}>
