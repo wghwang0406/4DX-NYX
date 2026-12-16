@@ -354,6 +354,8 @@ function createWindow(): BrowserWindow {
           for (const no of ['0020', '0030']) await js(`document.querySelector('[data-shot-row="${no}"] [data-testid=row-video]').click()`)
           await wait(800)
           r.toVideo = [(await shot('0020')).toVideo, (await shot('0030')).toVideo, (await shot('0040')).toVideo ?? false]
+          r.headerCheckbox = await js(`!!document.querySelector('thead input[type=checkbox]')`)
+          r.lengthBadge = await js(`document.body.innerText.includes('길이 추정')`)
           // 스토리보드 탭: 같은 컷들, 스케치, 시트·타임라인
           await js(`document.querySelector('[data-picture-tab=board]').click()`)
           await wait(700)
@@ -724,7 +726,7 @@ function createWindow(): BrowserWindow {
           r.direct = { notes: dp.notes, refs: dp.items.find((x) => x.target.includes('0050'))?.refs, prompt: dp.items.find((x) => x.target.includes('0050'))?.prompt.split('\n').slice(0, 3) }
           await h.spendDecide(dr.requestId, 'rejected')
           // 전부 영상으로 보내고 Video 탭
-          await click('[data-testid=video-all]')
+          await click('[data-testid=video-all-btn]')
           await wait(1500)
           await js(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Video')?.click()`)
           await until(`!!document.querySelector('[data-testid=video-view]')`, 4000)

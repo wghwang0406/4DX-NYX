@@ -26,7 +26,6 @@ export default function Header({ scene, scenes, onSwitch, projectTitle, right }:
         </div>
         <h1 className="truncate text-[17px] font-semibold leading-tight">
           {scene?.title ?? '시퀀스 없음'}
-          {scene?.estimated && <span className="ml-2 rounded bg-panel-2 px-1.5 py-0.5 align-middle text-[10.5px] font-normal text-muted">길이 추정</span>}
         </h1>
       </div>
 

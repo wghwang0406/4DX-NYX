@@ -28,7 +28,7 @@ interface Props {
 
 /**
  * Storyboard / Image 샷 표 — 두 탭 모두 모든 컷. 탭이 정하는 것: 그림 칸 상태, [스토리보드 전체 생성] / [이미지 전체 생성].
- * 이미지 탭엔 '영상' 칸 — 체크한 컷만 Video 로 간다(전체 선택 가능). 이미지는 스케치가 있으면 그 구도를 따라 그린다. 셀을 고치면 바로 저장된다.
+ * 이미지 탭엔 '영상' 칸 — 체크한 컷만 Video 로 간다(전부는 [영상 전체 선택] 버튼). 이미지는 스케치가 있으면 그 구도를 따라 그린다. 셀을 고치면 바로 저장된다.
  */
 export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Props) {
   const [editing, setEditing] = useState<{ id: string; field: 'actionKo' } | null>(null)
@@ -170,19 +170,8 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
                 </th>
               )}
               {isImage && (
-                <th className="w-12 px-1 py-1.5 text-center" title="체크한 컷만 Video 로 넘어갑니다">
-                  <label className="flex cursor-pointer flex-col items-center gap-0.5 text-[10.5px]">
-                    영상
-                    <input
-                      data-testid="video-all"
-                      type="checkbox"
-                      checked={shots.length > 0 && sent === shots.length}
-                      ref={(el) => {
-                        if (el) el.indeterminate = sent > 0 && sent < shots.length
-                      }}
-                      onChange={(e) => void sendToVideo(shots, e.target.checked)}
-                    />
-                  </label>
+                <th className="w-12 px-1 py-1.5 text-center text-[10.5px]" title="체크한 컷만 Video 로 넘어갑니다 — 전부는 위 [영상 전체 선택]">
+                  영상
                 </th>
               )}
             </tr>
@@ -297,8 +286,11 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
                     </td>
                   )}
                   {isImage && (
-                    <td className="px-1 py-1.5 text-center" onClick={(e) => e.stopPropagation()}>
-                      <input data-testid="row-video" type="checkbox" checked={!!s.toVideo} onChange={(e) => void sendToVideo([s], e.target.checked)} title="이 컷을 영상으로 보내기 (Video 에 나옴)" />
+                    <td className="p-0 text-center" onClick={(e) => e.stopPropagation()}>
+                      {/* 칸 전체가 이 컷 하나의 체크 — 다른 컷은 건드리지 않는다 */}
+                      <label className="flex cursor-pointer items-center justify-center px-1 py-1.5" title="이 컷만 영상으로 보내기 (Video 에 나옴)">
+                        <input data-testid="row-video" type="checkbox" checked={!!s.toVideo} onChange={(e) => void sendToVideo([s], e.target.checked)} />
+                      </label>
                     </td>
                   )}
                 </tr>
