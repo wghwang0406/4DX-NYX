@@ -364,6 +364,13 @@ function createWindow(): BrowserWindow {
           r.boardView = await js(`!!document.querySelector('[data-testid=shot-detail]') && !!document.querySelector('[data-conti-tab=sheet]')`)
           r.timelineOnBoard = await js(`document.querySelectorAll('button[data-shot]').length`)
           r.videoColOnBoard = await js(`!!document.querySelector('[data-testid=row-video]')`)
+          r.boardAllToImageGone = await js(`!document.querySelector('[data-testid=board-all-to-image]') && !!document.querySelector('[data-testid=video-all-btn]')`)
+          // 스토리보드 탭에서 0060 하나만 영상으로 → 이미지 탭에도 같은 체크 → 다시 해제
+          await js(`document.querySelector('[data-shot-row="0060"] [data-testid=row-video]').click()`)
+          await wait(800)
+          r.boardSent = [(await shot('0060')).toVideo ?? false, (await shot('0070')).toVideo ?? false]
+          await js(`document.querySelector('[data-shot-row="0060"] [data-testid=row-video]').click()`)
+          await wait(800)
           // 보드 → 이미지로 보내기 (0010: 이미지 v1·v2 가 있음 → v3 로 쌓임, 지워지지 않음)
           const imgCount = async () => ((await shot('0010')).panels as Array<{ versions: { image: unknown[] } }>)[0].versions.image.length
           r.imagesBefore = await imgCount()

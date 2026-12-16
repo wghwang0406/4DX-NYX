@@ -124,6 +124,10 @@ describe('video units', () => {
     expect(videoParams(k, '16:9')).toMatchObject({ duration: '3', mode: 'std' })
     // 묶음 영상이 "컷으로" 면 컷마다
     expect(videoUnits({ ...seq, groups: [{ ...seq.groups[0], video: 'cuts' }] } as never, '16:9')).toHaveLength(5)
+    // 스토리보드에서 보낸 보드만 있는 컷 → 보드 그림이 시작 프레임
+    const { sentUnits } = await import('./video')
+    const sentSeq = { ...seq, shots: seq.shots.map((x) => (x.id === '0050' ? { ...x, toVideo: true } : x)) }
+    expect(sentUnits(sentSeq as never, videoUnits(sentSeq as never, '16:9')).map((x) => x.keyframes)).toEqual([['0050.png']])
   })
 })
 

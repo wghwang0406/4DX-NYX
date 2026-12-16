@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react'
-import { Images, Brush, Clapperboard, ArrowRight } from 'lucide-react'
+import { Images, Brush, Clapperboard } from 'lucide-react'
 import type { FrameKind, Sequence, Shot, ShotSize } from '@conti/domain'
 import { GROUP_COLORS } from './Timeline'
 import ShotEditor from './ShotEditor'
@@ -28,7 +28,7 @@ interface Props {
 
 /**
  * Storyboard / Image 샷 표 — 두 탭 모두 모든 컷. 탭이 정하는 것: 그림 칸 상태, [스토리보드 전체 생성] / [이미지 전체 생성].
- * 이미지 탭엔 '영상' 칸 — 체크한 컷만 Video 로 간다(전부는 [영상 전체 선택] 버튼). 이미지는 스케치가 있으면 그 구도를 따라 그린다. 셀을 고치면 바로 저장된다.
+ * 두 탭 모두 '영상' 칸 — 체크한 컷만 Video 로 간다(전부는 [영상 전체 선택]). 이미지가 없는 컷은 보드 그림이 시작 프레임. 이미지는 스케치가 있으면 그 구도를 따라 그린다. 셀을 고치면 바로 저장된다.
  */
 export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Props) {
   const [editing, setEditing] = useState<{ id: string; field: 'actionKo' } | null>(null)
@@ -63,7 +63,6 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
 
   // 스토리보드 → 이미지로 보내기 (크레딧 0): 지금 보드 그림을 이미지 버전으로 하나 더 쌓는다 — 기존 이미지는 지워지지 않고 기록으로
   const boardFile = (s: Shot) => s.panels.some((p) => p.versions.conti.length > 0)
-  const withBoard = shots.filter(boardFile)
   const [sentNote, setSentNote] = useState<string | null>(null)
   async function boardToImage(list: Shot[]) {
     setErr(null)
@@ -109,30 +108,15 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
               <Brush size={12} /> 다시 그리기 ({frames.length})
             </button>
           )}
-          {!isImage && (
-            <button
-              data-testid="board-all-to-image"
-              disabled={!withBoard.length}
-              onClick={() => {
-                if (window.confirm(`보드 그림이 있는 ${withBoard.length}컷을 모두 이미지로 보낼까요? (크레딧 0 — 이미 있는 이미지는 지워지지 않고 버전 기록에 남습니다)`)) void boardToImage(withBoard)
-              }}
-              className="flex items-center gap-1 rounded-md border border-line px-2 py-1 text-[11.5px] text-muted hover:text-ink disabled:opacity-40"
-              title="보드 그림을 그대로 이미지로 (크레딧 0)"
-            >
-              <ArrowRight size={12} /> 보드 전체 이미지로 ({withBoard.length})
-            </button>
-          )}
-          {isImage && (
-            <button
-              data-testid="video-all-btn"
-              disabled={!shots.length}
-              onClick={() => void sendToVideo(shots, sent !== shots.length)}
-              className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11.5px] disabled:opacity-40 ${sent ? 'border-accent/60 text-ink' : 'border-line text-muted hover:text-ink'}`}
-              title="모든 컷을 영상으로 보내기 / 모두 빼기 — 체크한 컷만 Video 에 나옵니다"
-            >
-              <Clapperboard size={12} /> {sent === shots.length && shots.length ? '영상 전체 해제' : '영상 전체 선택'} <span className="text-muted">({sent}/{shots.length})</span>
-            </button>
-          )}
+          <button
+            data-testid="video-all-btn"
+            disabled={!shots.length}
+            onClick={() => void sendToVideo(shots, sent !== shots.length)}
+            className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11.5px] disabled:opacity-40 ${sent ? 'border-accent/60 text-ink' : 'border-line text-muted hover:text-ink'}`}
+            title="모든 컷을 영상으로 보내기 / 모두 빼기 — 체크한 컷만 Video 에 나옵니다"
+          >
+            <Clapperboard size={12} /> {sent === shots.length && shots.length ? '영상 전체 해제' : '영상 전체 선택'} <span className="text-muted">({sent}/{shots.length})</span>
+          </button>
           <button
             data-testid="make-by-kind"
             disabled={!needs.length}
@@ -169,11 +153,9 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
                   이미지로
                 </th>
               )}
-              {isImage && (
-                <th className="w-12 px-1 py-1.5 text-center text-[10.5px]" title="체크한 컷만 Video 로 넘어갑니다 — 전부는 위 [영상 전체 선택]">
-                  영상
-                </th>
-              )}
+              <th className="w-12 px-1 py-1.5 text-center text-[10.5px]" title="체크한 컷만 Video 로 넘어갑니다 — 전부는 위 [영상 전체 선택]">
+                영상
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -285,18 +267,16 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
                       </button>
                     </td>
                   )}
-                  {isImage && (
-                    <td className="p-0 text-center" onClick={(e) => e.stopPropagation()}>
-                      {/* 칸 전체가 이 컷 하나의 체크 — 다른 컷은 건드리지 않는다 */}
-                      <label className="flex cursor-pointer items-center justify-center px-1 py-1.5" title="이 컷만 영상으로 보내기 (Video 에 나옴)">
-                        <input data-testid="row-video" type="checkbox" checked={!!s.toVideo} onChange={(e) => void sendToVideo([s], e.target.checked)} />
-                      </label>
-                    </td>
-                  )}
+                  <td className="p-0 text-center" onClick={(e) => e.stopPropagation()}>
+                    {/* 칸 전체가 이 컷 하나의 체크 — 다른 컷은 건드리지 않는다 */}
+                    <label className="flex cursor-pointer items-center justify-center px-1 py-1.5" title="이 컷만 영상으로 보내기 (Video 에 나옴)">
+                      <input data-testid="row-video" type="checkbox" checked={!!s.toVideo} onChange={(e) => void sendToVideo([s], e.target.checked)} />
+                    </label>
+                  </td>
                 </tr>
                 {open && (
                   <tr className="bg-accent-soft/40" data-testid="shot-detail-row">
-                    <td colSpan={7} className="px-3 pb-3 pt-1">
+                    <td colSpan={isImage ? 7 : 8} className="px-3 pb-3 pt-1">
                       <ShotEditor shot={s} sequence={sequence} />
                     </td>
                   </tr>
@@ -306,7 +286,7 @@ export default function ShotTable({ sequence, selectedShot, onSelect, tab }: Pro
             })}
             {!shots.length && (
               <tr>
-                <td colSpan={7} className="px-3 py-6 text-center text-[12px] text-muted" data-testid="table-empty">
+                <td colSpan={isImage ? 7 : 8} className="px-3 py-6 text-center text-[12px] text-muted" data-testid="table-empty">
                   샷이 없습니다 — Sources 에서 시나리오를 가져와 샷 분해를 먼저 하세요
                 </td>
               </tr>
