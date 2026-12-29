@@ -346,12 +346,46 @@ function FlowPanel({ seq, unit, onSave }: { seq: string; unit: VideoUnit; onSave
  * 고른 영상 크게 — 만들어진 영상이 있으면 재생(버전 고르기), 없으면 시작 프레임과 키프레임을 보여 준다.
  * 영상 버전은 단위의 첫 컷 패널(versions.video)에 쌓인다 (생성이 켜지면).
  */
-function VideoPreview({ sequence, unit }: { sequence: Sequence; unit?: VideoUnit }) {
-  if (!unit) return <section className="rounded-lg border border-line bg-panel" />
-  const anchor = sequence.shots.find((x) => x.id === unit.id)
+/** 아래 타임라인의 시계 — 재생하면 플레이헤드 아래 영상 단위가 그 시점부터 같이 돈다 */
+export interface VideoClock {
+  playhead: number
+  playing: boolean
+  /** 컷 번호 → 타임라인 구간(초) */
+  spans: Record<string, { tIn: number; tOut: number }>
+  onSeek: (t: number) => void
+  onPlayPause: () => void
+}
+
+function VideoPreview({ sequence, unit, clock }: { sequence: Sequence; unit?: VideoUnit; clock?: VideoClock }) {
+  const anchor = unit ? sequence.shots.find((x) => x.id === unit.id) : undefined
   const versions = [...(anchor?.panels.flatMap((p) => p.versions.video ?? []) ?? [])].sort((a, b) => b.n - a.n)
   const curId = anchor?.stages.video.currentVersionId
   const cur = versions.find((v) => v.id === curId) ?? versions[0]
+  const videoRef = useRef<HTMLVideoElement>(null)
+  // 우리가 멈춘 것(타임라인이 이 단위를 지나감·멈춤)과 사용자가 영상 컨트롤로 멈춘 것을 가른다
+  const selfPause = useRef(false)
+  // 이 영상 단위가 타임라인에서 차지하는 구간 — 첫 컷 시작 ~ 마지막 컷 끝
+  const start = unit && clock ? clock.spans[unit.shots[0].no]?.tIn : undefined
+  const stop = unit && clock ? clock.spans[unit.shots[unit.shots.length - 1].no]?.tOut : undefined
+  const local = start != null && clock ? clock.playhead - start : null
+  const inside = local != null && stop != null && start != null && local >= 0 && clock!.playhead < stop
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v || !clock || local == null) return
+    const want = Math.min(Math.max(local, 0), Number.isFinite(v.duration) ? v.duration : local)
+    if (clock.playing && inside) {
+      // 타임라인이 시계 — 0.25초 넘게 어긋날 때만 맞춘다 (매 프레임 맞추면 끊긴다)
+      if (Math.abs(v.currentTime - want) > 0.25) v.currentTime = want
+      if (v.paused && !v.ended && (!Number.isFinite(v.duration) || want < v.duration - 0.05)) void v.play().catch(() => {})
+    } else {
+      if (!v.paused) {
+        selfPause.current = true
+        v.pause()
+      }
+      if (inside && Math.abs(v.currentTime - want) > 0.05) v.currentTime = want
+    }
+  }, [clock?.playing, clock?.playhead, inside, local, cur?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!unit) return <section className="rounded-lg border border-line bg-panel" />
   const range = unit.shots.length > 1 ? `${unit.shots[0].no}–${unit.shots[unit.shots.length - 1].no}` : unit.shots[0].no
   return (
     <section data-testid="video-preview" className="flex min-h-0 flex-1 flex-col rounded-lg border border-line bg-panel">
@@ -363,7 +397,28 @@ function VideoPreview({ sequence, unit }: { sequence: Sequence; unit?: VideoUnit
       </div>
       <div className="relative mx-3 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-md bg-black">
         {cur ? (
-          <video key={cur.id} data-testid="video-player" src={fileUrl(cur.file)} controls className="max-h-full max-w-full" />
+          <video
+            key={cur.id}
+            ref={videoRef}
+            data-testid="video-player"
+            src={fileUrl(cur.file)}
+            controls
+            playsInline
+            className="max-h-full max-w-full"
+            // 영상 자체 컨트롤로 재생·멈춤해도 타임라인이 같이 움직인다
+            onPlay={(e) => {
+              if (!clock || clock.playing || start == null) return
+              clock.onSeek(start + e.currentTarget.currentTime)
+              clock.onPlayPause()
+            }}
+            onPause={(e) => {
+              if (selfPause.current) {
+                selfPause.current = false
+                return
+              }
+              if (clock?.playing && !e.currentTarget.ended) clock.onPlayPause()
+            }}
+          />
         ) : unit.keyframes[0] ? (
           <>
             <img src={fileUrl(unit.keyframes[0])} alt="" className="max-h-full max-w-full object-contain opacity-60" draggable={false} />
@@ -392,7 +447,7 @@ function VideoPreview({ sequence, unit }: { sequence: Sequence; unit?: VideoUnit
   )
 }
 
-export default function VideoView({ sequence, selectedShot, onSelect }: { sequence: Sequence; selectedShot: string | null; onSelect: (shotNo: string) => void }) {
+export default function VideoView({ sequence, selectedShot, onSelect, clock }: { sequence: Sequence; selectedShot: string | null; onSelect: (shotNo: string) => void; clock?: VideoClock }) {
   const { project } = useProject()
   const aspect = project?.defaults.aspect ?? '16:9'
   const defaultModel = project?.defaults.videoModel
@@ -686,7 +741,7 @@ export default function VideoView({ sequence, selectedShot, onSelect }: { sequen
           )
         })}
       </div>
-      <VideoPreview sequence={sequence} unit={units.find((u) => u.shots.some((x) => x.no === selectedShot)) ?? units[0]} />
+      <VideoPreview sequence={sequence} unit={units.find((u) => u.shots.some((x) => x.no === selectedShot)) ?? units[0]} clock={clock} />
       </SplitPane>
       </div>
     </div>

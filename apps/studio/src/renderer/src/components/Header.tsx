@@ -9,16 +9,18 @@ interface Props {
   projectTitle: string
   /** 오른쪽 끝 (알림 종) */
   right?: ReactNode
+  /** 왼쪽을 비운다 — 사이드바가 접히면 창 버튼(신호등)이 제목 위로 온다 */
+  inset?: boolean
 }
 
-export default function Header({ scene, scenes, onSwitch, projectTitle, right }: Props) {
+export default function Header({ scene, scenes, onSwitch, projectTitle, right, inset }: Props) {
   const idx = scene ? scenes.findIndex((s) => s.seq === scene.seq) : -1
   const prev = idx > 0 ? scenes[idx - 1] : undefined
   const next = idx >= 0 ? scenes[idx + 1] : undefined
   const window = [prev, scene, next].filter(Boolean) as Scene[]
 
   return (
-    <header className="drag flex h-[52px] shrink-0 items-center justify-between px-3">
+    <header className={`drag flex h-[52px] shrink-0 items-center justify-between pr-3 ${inset ? 'pl-[36px]' : 'pl-3'}`}>
       <div className="min-w-0">
         <div className="text-[11px] text-muted">
           {projectTitle}

@@ -171,13 +171,19 @@ function Shell() {
     if (under && under.no !== selectedShot) setSelectedShot(under.no)
   }, [playhead]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const duration = scene?.duration ?? 0
+  // 끝에서 다시 누르면 처음부터 — Video 화면은 영상 타임라인 길이로 본다
+  const duration = (nav === 'Video' && videoScene ? videoScene.duration : scene?.duration) ?? 0
   const playPause = useCallback(() => {
     setPlaying((v) => {
       if (!v && playhead >= duration - 0.05) setPlayhead(0)
       return !v
     })
   }, [playhead, duration])
+  // Video 화면: 타임라인 재생에 맞춰 위 영상도 같이 돈다
+  const videoClock = useMemo(
+    () => (videoScene ? { playhead, playing, spans: Object.fromEntries(videoScene.shots.map((x) => [x.no, { tIn: x.tIn, tOut: x.tOut }])), onSeek: setPlayhead, onPlayPause: playPause } : undefined),
+    [videoScene, playhead, playing, playPause],
+  )
 
   // Space = 재생/멈춤 (타임라인이 있는 화면, 입력란에서는 무시)
   useEffect(() => {
@@ -228,10 +234,11 @@ function Shell() {
     (no: string) => {
       setSelectedShot(no)
       setPlaying(false)
-      const sh = scene?.shots.find((x) => x.no === no)
+      // Video 화면은 영상 타임라인 기준 시각으로
+      const sh = timelineScene?.shots.find((x) => x.no === no)
       if (sh) setPlayhead(sh.tIn + 0.001)
     },
-    [scene],
+    [timelineScene],
   )
 
   // 아무 컷도 안 골랐으면 첫 컷을 고른다 — Video 는 영상으로 보낸 컷 중에서. 위의 씬 전환 초기화보다 뒤에 둔다.
@@ -354,7 +361,7 @@ function Shell() {
     ) : nav === 'Video' && sequence ? (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col pb-3">
         <SplitPane storageKey="split.videoTimeline" dir="col" initial={0.66} min={0.35} max={0.85} labels={['영상', '타임라인']}>
-        <VideoView sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} />
+        <VideoView sequence={sequence} selectedShot={selectedShot} onSelect={selectShot} clock={videoClock} />
         {videoScene && (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col px-3">
             <Timeline scene={videoScene} playhead={playhead} onSeek={setPlayhead} selectedShot={selectedShot} onSelect={selectShot} onDurationChange={changeDuration} playing={playing} onPlayPause={playPause} />
@@ -397,6 +404,7 @@ function Shell() {
           scenes={scenes}
           onSwitch={setSeq}
           projectTitle={project?.title ?? '데모'}
+          inset={!sidebarOpen && window.conti.mode !== 'web' && window.conti.platform === 'darwin'}
           right={
             <NotifyBell
               root={root}

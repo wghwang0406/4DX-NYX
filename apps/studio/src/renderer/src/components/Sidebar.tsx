@@ -48,15 +48,21 @@ export default function Sidebar({ open, onToggle, projectTitle, scenes, activeSe
         open ? 'w-[220px]' : 'w-[56px]'
       }`}
     >
-      <div className="flex h-[52px] items-center justify-end pr-2 pl-[76px]">
-        <button
-          onClick={onToggle}
-          title={open ? '사이드바 접기' : '사이드바 펼치기'}
-          className="no-drag rounded-md p-1.5 text-muted hover:bg-panel-2 hover:text-ink"
-        >
-          {open ? <ChevronsLeft size={16} /> : <ChevronsRight size={16} />}
-        </button>
+      {/* 접힌 사이드바는 창 버튼(신호등)보다 좁다 — 펼치기 버튼은 신호등 아래 줄에 둔다 */}
+      <div className={`flex h-[52px] shrink-0 items-center ${open ? 'justify-end pr-2 pl-[76px]' : 'justify-center'}`}>
+        {open && (
+          <button data-testid="sidebar-toggle" onClick={onToggle} title="사이드바 접기" className="no-drag rounded-md p-1.5 text-muted hover:bg-panel-2 hover:text-ink">
+            <ChevronsLeft size={16} />
+          </button>
+        )}
       </div>
+      {!open && (
+        <div className="flex shrink-0 justify-center pb-1">
+          <button data-testid="sidebar-toggle" onClick={onToggle} title="사이드바 펼치기" className="no-drag rounded-md p-1.5 text-muted hover:bg-panel-2 hover:text-ink">
+            <ChevronsRight size={16} />
+          </button>
+        </div>
+      )}
 
       <div className="no-drag flex min-h-0 flex-1 flex-col">
         {/* 전환 메뉴는 스크롤 영역 밖 — 안에 두면 드롭다운이 잘린다 */}

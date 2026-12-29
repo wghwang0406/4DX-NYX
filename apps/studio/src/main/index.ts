@@ -443,6 +443,16 @@ function createWindow(): BrowserWindow {
           await js(`[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
           await until(`!!document.querySelector('[data-shot-row="0040"]')`, 6000)
           r.nav = await js(`[...document.querySelectorAll('nav button')].map(b => b.title).filter(Boolean)`)
+          // 사이드바 접기 → 펼치기 버튼이 가려지지 않고(창 버튼·본문 아래) 눌린다, 제목은 창 버튼 오른쪽
+          {
+            await js(`document.querySelector('[data-testid=sidebar-toggle]').click()`)
+            await wait(400)
+            r.sidebarCollapsed = await js(`(() => { const b = document.querySelector('[data-testid=sidebar-toggle]'); const q = b.getBoundingClientRect(); const top = document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2); return { width: document.querySelector('aside').getBoundingClientRect().width, hit: b.contains(top), btnTop: Math.round(q.y), titleX: Math.round(document.querySelector('main header > div').getBoundingClientRect().x) } })()`)
+            await snap('sidebar-collapsed')
+            await js(`document.querySelector('[data-testid=sidebar-toggle]').click()`)
+            await wait(400)
+            r.sidebarReopened = await js(`document.querySelector('aside').getBoundingClientRect().width`)
+          }
           // P2: 같은 처리기를 원격(웹) 사용자로 — 기록에 이름, PC 전용 기능은 막힘
           {
             const { dispatch } = await import('./rpc')
@@ -604,6 +614,15 @@ function createWindow(): BrowserWindow {
             r.videoVersions = ((v0020.panels as Array<{ versions: { video?: Array<{ file: string }> } }>)[0].versions.video ?? []).map((v) => v.file)
             r.videoStage = (v0020.stages as { video: { status: string } }).video.status
             r.videoPlayer = await until(`!!document.querySelector('[data-testid=video-player]')`, 4000)
+            // 타임라인 재생 → 위 영상도 같이 돈다 / 멈춤 → 영상도 멈춤
+            await js(`document.querySelector('[data-video-shot="0020"]')?.click()`)
+            await until(`document.querySelector('[data-testid=video-player]')?.readyState >= 1`, 4000)
+            await js(`document.querySelector('[data-testid=timeline-play]').click()`)
+            await wait(600)
+            r.playSync = await js(`(() => { const v = document.querySelector('[data-testid=video-player]'); return { paused: v.paused, t: +v.currentTime.toFixed(2), ready: v.readyState } })()`)
+            await js(`document.querySelector('[data-testid=timeline-play]').click()`)
+            await wait(300)
+            r.pauseSync = await js(`document.querySelector('[data-testid=video-player]').paused`)
             r.hfCall = (await readFile(join(process.env.FAKE_HF_DIR ?? '', 'calls.log'), 'utf8').catch(() => '')).split('\n').filter((l) => l.startsWith('generate create seedance') || l.startsWith('generate create kling')).map((l) => l.replace(/[0-9a-f-]{36}/g, 'ID'))
             await snap('video-made')
           }
