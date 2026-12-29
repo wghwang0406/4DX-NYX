@@ -61,7 +61,7 @@ describe('templates', () => {
 describe('builder', () => {
   it('maps shots to panels, pages of 6 with empty fillers, current version, durations, chips', async () => {
     const t = await loadTemplate(join(TEMPLATES, 'placeholder-a4-6up'))
-    const data = buildLayoutData(project, seqOf(8), [{ id: 'c', tag: '@해수', kind: 'char', nameKo: '해수', state: 'base', descriptionKo: '', anchorEn: '', views: {}, usedIn: [] }], {
+    const data = buildLayoutData(project, seqOf(8), [{ id: 'c', tag: '@해수', kind: 'char', nameKo: '해수', state: 'base', descriptionKo: '', anchorEn: '', views: {}, usedIn: [], rev: 0, status: 'confirmed' }], {
       meta: t.meta,
       pageMm: [297, 210],
       imageUrl: (r) => `conti-file://project/${r}`,

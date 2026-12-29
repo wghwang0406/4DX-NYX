@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ProjectStore } from './store'
 import { parseConfigMd, renderConfigMd } from './md/config'
 import { parseShotlistMd, renderShotlistMd } from './md/shotlist'
 import { upsertStyleAnchor, parseStyleAnchor } from './md/projectprompt'
-import { Sequence, Project } from '@conti/domain'
+import { Sequence, Project, ConflictError } from '@conti/domain'
 
 const LEGACY_CONFIG = `# 고래별 — Config
 
@@ -265,6 +265,112 @@ describe('ProjectStore.patchAsset (에셋 카드 직접 수정)', () => {
     expect(assets.find((a) => a.id === 'p1')!.usedIn).toEqual(['S01'])
     expect((await store.assetHistory('EP01', c.asset.id))[0]).toMatchObject({ action: 'copy', note: '@prop_경찰차 에서 복제' })
     await expect(store.copyAsset('EP01', 'p1', 'S04', { tag: '@prop_경찰차_B', nameKo: 'x' })).rejects.toThrow('이미 있는 태그')
+  })
+})
+
+describe('P1 데이터 기반', () => {
+  const asset = (id: string, tag: string, nameKo: string, extra: object = {}) => ({ id, tag, kind: 'char', state: 'base', nameKo, descriptionKo: `${nameKo} 설명`, anchorEn: `${nameKo} anchor`, views: {}, usedIn: [], ...extra })
+
+  it('migrates a v1 project: backup, episode assets → one project library (same merged, different split + question), schema 2, nothing lost', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'conti-mig-'))
+    const st = join(root, '.conti')
+    await mkdir(join(st, 'episodes', 'EP01', 'sequences'), { recursive: true })
+    await mkdir(join(st, 'episodes', 'EP02', 'sequences'), { recursive: true })
+    await writeFile(join(root, 'config.md'), '# x\n')
+    await writeFile(join(st, 'project.json'), JSON.stringify({ schemaVersion: 1, id: 'p', code: 'MIG', title: '마이그', createdAt: 1, updatedAt: 1, episodeMap: { S01: 'EP01', S02: 'EP02' } }))
+    const shot = (id: string, no: string, chars: string[]) => ({ id, no, characters: chars, props: [], actionKo: '', dialogue: [], stages: { conti: { status: 'review', currentVersionId: 'v' }, image: { status: 'none' }, video: { status: 'none' } }, panels: [{ id: `p${id}`, index: 0, annotations: [], versions: { conti: [{ id: 'v', n: 1, stage: 'conti', file: `EP01/Conti/S01/S01_${no}_v1.png`, source: 'generated', createdAt: 1 }], image: [] } }] })
+    await writeFile(join(st, 'episodes', 'EP01', 'sequences', 'S01.json'), JSON.stringify({ schemaVersion: 1, seq: 'S01', ep: 'EP01', shots: [shot('a', '0010', ['@해수', '@경찰'])] }))
+    await writeFile(join(st, 'episodes', 'EP02', 'sequences', 'S02.json'), JSON.stringify({ schemaVersion: 1, seq: 'S02', ep: 'EP02', shots: [shot('b', '0010', ['@해수', '@경찰'])] }))
+    const img = { id: 'iv', n: 1, stage: 'image', file: 'EP02/character/char/해수_v1.png', source: 'generated', createdAt: 2 }
+    await writeFile(join(st, 'episodes', 'EP01', 'assets.json'), JSON.stringify({ schemaVersion: 1, ep: 'EP01', assets: [asset('h1', '@해수', '해수', { usedIn: ['S01'] }), asset('k1', '@경찰', '경찰')] }))
+    await writeFile(join(st, 'episodes', 'EP02', 'assets.json'), JSON.stringify({ schemaVersion: 1, ep: 'EP02', assets: [asset('h2', '@해수', '해수', { usedIn: ['S02'], views: { sheet: [img] } }), asset('k2', '@경찰', '경찰', { descriptionKo: '다른 경찰', anchorEn: 'another policeman' })] }))
+    await writeFile(join(st, 'episodes', 'EP01', 'asset-history.ndjson'), JSON.stringify({ id: 'e1', at: 5, assetId: 'h1', tag: '@해수', by: 'user', action: 'edit', changes: [], images: [], snapshot: {} }) + '\n')
+    await writeFile(join(st, 'episodes', 'EP02', 'asset-history.ndjson'), JSON.stringify({ id: 'e2', at: 3, assetId: 'h2', tag: '@해수', by: 'ai', action: 'create', changes: [], images: [], snapshot: {} }) + '\n')
+
+    const store = await ProjectStore.open(root)
+    const rep = store.migrationReport!
+    expect(rep.merged).toBe(1)
+    expect(rep.split).toEqual([{ from: '@경찰', to: '@경찰_EP02', ep: 'EP02' }])
+    // 백업에 원본이 그대로
+    const backups = await readdir(join(st, 'backup'))
+    expect(backups).toHaveLength(1)
+    expect(JSON.parse(await readFile(join(st, 'backup', backups[0], 'episodes', 'EP02', 'assets.json'), 'utf8')).assets).toHaveLength(2)
+    // 하나의 라이브러리: 같은 해수는 합쳐(씬·이미지), 다른 경찰은 나뉨
+    const lib = (await store.listAssets('EP02')).assets
+    expect(lib.map((a) => a.tag).sort()).toEqual(['@경찰', '@경찰_EP02', '@해수'])
+    const hs = lib.find((a) => a.tag === '@해수')!
+    expect(hs.usedIn).toEqual(['S01', 'S02'])
+    expect(hs.views.sheet?.[0].file).toBe('EP02/character/char/해수_v1.png')
+    expect(hs.status).toBe('confirmed')
+    // EP02 샷은 새 태그로, EP01 은 그대로
+    expect(store.getSequence('S02')!.shots[0].characters).toEqual(['@해수', '@경찰_EP02'])
+    expect(store.getSequence('S01')!.shots[0].characters).toEqual(['@해수', '@경찰'])
+    expect((await store.listReview()).some((q) => q.tag === '@경찰_EP02' && q.status === 'open')).toBe(true)
+    // 히스토리 하나로, 시간순
+    const hist = (await readFile(join(st, 'asset-history.ndjson'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l).id)
+    expect(hist).toEqual(['e2', 'e1'])
+    // 형식 2 로 다시 씀, 예전 파일은 이름만 바뀜
+    expect(JSON.parse(await readFile(join(st, 'project.json'), 'utf8')).schemaVersion).toBe(2)
+    expect(JSON.parse(await readFile(join(st, 'episodes', 'EP01', 'sequences', 'S01.json'), 'utf8')).schemaVersion).toBe(2)
+    expect(await readdir(join(st, 'episodes', 'EP01'))).toContain('assets.json.migrated')
+    // Character.md 는 에피소드마다 그 씬에 나오는 것만
+    expect(await readFile(join(root, 'EP02', 'character', 'Character.md'), 'utf8')).toContain('@경찰_EP02')
+    expect(await readFile(join(root, 'EP01', 'character', 'Character.md'), 'utf8')).not.toContain('@경찰_EP02')
+    // 다시 열면 아무 일도 없다 (백업 추가 없음)
+    const again = await ProjectStore.open(root)
+    expect(again.migrationReport).toBeNull()
+    expect(await readdir(join(st, 'backup'))).toHaveLength(1)
+    expect((await again.listAssets('EP01')).assets).toHaveLength(3)
+  })
+
+  it('concurrent shot edits never lose each other; content edits bump shot.rev, system writes do not; stale rev → ConflictError', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'conti-cc-'))
+    const store = await ProjectStore.create(root, { code: 'CC', title: '동시' })
+    const shots = Array.from({ length: 50 }, (_, i) => ({ id: `s${i}`, no: String((i + 1) * 10).padStart(4, '0') }))
+    await store.upsertSequence({ seq: 'S01', ep: 'EP01', shots } as never)
+    await Promise.all(shots.map((x, i) => store.updateShot('S01', x.id, { actionKo: `행동 ${i}` })))
+    const seq = store.getSequence('S01')!
+    expect(seq.shots.every((x, i) => x.actionKo === `행동 ${i}` && x.rev === 1)).toBe(true)
+    // 생성 결과·상태 기록은 rev 를 안 올린다
+    await store.mutateShot('S01', 's0', (cur) => ({ stages: { ...cur.stages, conti: { ...cur.stages.conti, status: 'running' } } }))
+    expect(store.getSequence('S01')!.shots[0].rev).toBe(1)
+    // 둘이 같은 rev(1)를 보고 고치면 먼저 쓴 쪽만 된다
+    await store.updateShot('S01', 's0', { actionKo: 'A 가 고침' }, { expectedRev: 1 })
+    await expect(store.updateShot('S01', 's0', { actionKo: 'B 가 고침' }, { expectedRev: 1 })).rejects.toBeInstanceOf(ConflictError)
+    expect(store.getSequence('S01')!.shots[0].actionKo).toBe('A 가 고침')
+    // 시퀀스 통째 교체도 expectedRev 로 막는다
+    await expect(store.upsertSequence({ ...store.getSequence('S01')! }, { expectedRev: 1 })).rejects.toBeInstanceOf(ConflictError)
+  })
+
+  it('approval locks a stage: no stale marking, no image overwrite; unlock goes back to review', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'conti-lock-'))
+    const store = await ProjectStore.create(root, { code: 'LK', title: '잠금' })
+    const v = (n: number) => ({ id: `v${n}`, n, stage: 'conti', file: `EP01/Conti/S01/S01_00${n}0_v1.png`, source: 'generated', createdAt: 1 })
+    const sh = (id: string, n: number) => ({ id, no: `00${n}0`, characters: ['@해수'], panels: [{ id: `p${id}`, index: 0, annotations: [], versions: { conti: [v(n)], image: [] } }], stages: { conti: { status: 'review', currentVersionId: `v${n}` }, image: { status: 'none' }, video: { status: 'none' } } })
+    await store.upsertSequence({ seq: 'S01', ep: 'EP01', shots: [sh('a', 1), sh('b', 2), { id: 'c', no: '0030' }] } as never)
+    expect(await store.setStageApproval('S01', ['a', 'c'], 'conti', true)).toEqual(['0010']) // 그림 없는 c 는 승인 안 됨
+    expect(await store.markStaleByAsset('@해수')).toBe(1) // a 는 잠겨서 그대로, b 만
+    const s = store.getSequence('S01')!
+    expect(s.shots.map((x) => x.stages.conti.status)).toEqual(['approved', 'stale', 'none'])
+    expect(store.impactOfAsset('@해수')).toEqual({ seqs: ['S01'], shots: 2, drawn: 1, locked: 1 })
+    expect(await store.setStageApproval('S01', ['a'], 'conti', false)).toEqual(['0010'])
+    expect(store.getSequence('S01')!.shots[0].stages.conti.status).toBe('review')
+  })
+
+  it('asset rev: people edits bump it and stale edits conflict; generation does not; copy keeps the lineage', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'conti-arev-'))
+    const store = await ProjectStore.create(root, { code: 'AR', title: '에셋' })
+    await store.upsertAsset('EP01', asset('a', '@경찰차', '경찰차', { kind: 'prop' }) as never)
+    await store.patchAsset('EP01', 'a', { descriptionKo: '검은 차' }, { expectedRev: 0 })
+    await expect(store.patchAsset('EP01', 'a', { descriptionKo: '흰 차' }, { expectedRev: 0 })).rejects.toBeInstanceOf(ConflictError)
+    await store.patchAsset('EP01', 'a', { views: { top: [{ id: 'x', n: 1, stage: 'image', file: 'f.png', source: 'generated', createdAt: 1 }] } }, { by: 'gen' })
+    let a = (await store.listAssets('EP01')).assets[0]
+    expect([a.rev, a.descriptionKo, a.views.top?.length]).toEqual([1, '검은 차', 1])
+    await store.upsertSequence({ seq: 'S02', ep: 'EP01', shots: [] } as never)
+    const { asset: b } = await store.copyAsset('EP01', 'a', 'S02', { tag: '@경찰차_B', nameKo: '경찰차 B', variantKo: '부서진 상태' })
+    expect([b.baseId, b.variantKo, b.rev, b.usedIn]).toEqual(['a', '부서진 상태', 0, ['S02']])
+    a = (await store.listAssets('EP01')).assets[0]
+    expect(a.tag).toBe('@경찰차')
   })
 })
 

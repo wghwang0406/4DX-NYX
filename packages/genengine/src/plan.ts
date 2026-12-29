@@ -2,7 +2,7 @@
 // 실제 크레딧은 JobService 가 쓴다. 계획 자체는 무료라 승인 카드가 펼쳐 보여줄 수 있다.
 import { existsSync } from 'node:fs'
 import { absPath, type ProjectStore } from '@conti/core'
-import { ASSET_VIEWS, MASTER_VIEW, PROJECT_DIRS, VIDEO_GEN_READY, VIDEO_MODELS, gridShape, sentUnits, videoParams, videoUnits, type Asset, type AssetKind, type Project, type Sequence, type Shot, type VersionSource } from '@conti/domain'
+import { ASSET_VIEWS, MASTER_VIEW, PROJECT_DIRS, VIDEO_GEN_READY, isStageLocked, VIDEO_MODELS, gridShape, sentUnits, videoParams, videoUnits, type Asset, type AssetKind, type Project, type Sequence, type Shot, type VersionSource } from '@conti/domain'
 import { ROUTE, type ModelTable } from './models'
 import { buildContiPrompt, styleLineFor } from './prompts/conti'
 import { charPlatePrompt, charSheetPrompt, locMasterPrompt, locViewPrompt, propPrompt } from './prompts/assets'
@@ -165,6 +165,7 @@ async function planConti(ctx: PlanContext, a: { seq: string; shots: string[]; st
   const notes: string[] = []
   let nos = opts.includeNeighbors ? expandNeighbors(seq, a.shots) : a.shots
   if (opts.includeNeighbors && nos.length !== a.shots.length) notes.push(`앞뒤 컷 포함: ${nos.length - a.shots.length}장 추가`)
+  nos = withoutLocked(seq, nos, 'conti', notes)
   const pilot = decision === 'pilot' || !!a.pilot
   let rest: PlanResult['rest']
   if (pilot && nos.length > 1) {
@@ -216,6 +217,12 @@ async function planVideo(ctx: PlanContext, a: { seq: string; units: string[]; pi
     picked = picked.slice(0, 1)
   }
   const plans: JobPlan[] = []
+  const lockedUnits = picked.filter((u) => u.shots.some((x) => isStageLocked(x, 'video')))
+  if (lockedUnits.length) {
+    notes.push(`승인(잠김) 영상 제외: ${lockedUnits.map((u) => u.shots[0].no).join(', ')}`)
+    picked = picked.filter((u) => !lockedUnits.includes(u))
+    if (!picked.length) throw new PlanError('고른 영상이 모두 승인(잠김) 상태입니다 — 승인을 풀어야 다시 만들 수 있습니다')
+  }
   for (const u of picked) {
     const range = u.shots.length > 1 ? `${u.shots[0].no}–${u.shots[u.shots.length - 1].no}` : u.shots[0].no
     const caps = VIDEO_MODELS[u.model]
@@ -305,6 +312,7 @@ async function planImage(ctx: PlanContext, a: { seq: string; shots: string[]; pi
     nos = expandNeighbors(seq, a.shots)
     if (nos.length !== a.shots.length) notes.push(`앞뒤 컷 포함: ${nos.length - a.shots.length}장 추가`)
   }
+  nos = withoutLocked(seq, nos, 'image', notes)
   const pilot = decision === 'pilot' || !!a.pilot
   let rest: PlanResult['rest']
   if (pilot && nos.length > 1) {
@@ -323,6 +331,8 @@ async function planImage(ctx: PlanContext, a: { seq: string; shots: string[]; pi
   for (const g of seq.groups.filter((x) => x.image === 'grid')) {
     const gShots = g.shotIds.map((id) => live.find((s) => s.id === id)).filter((s): s is Shot => !!s)
     if (gShots.length < 2 || !gShots.some((s) => nos.includes(s.no))) continue
+    // 묶음에 승인(잠김) 컷이 있으면 한 장으로 다시 그리지 않는다 — 나머지 컷만 따로
+    if (gShots.some((s) => isStageLocked(s, 'image'))) continue
     const missing = gShots.filter((s) => !currentContiVersion(s)).map((s) => s.no)
     if (missing.length) {
       notes.push(`멀티샷 ${gShots[0].no}–${gShots[gShots.length - 1].no} 은 ${missing.join(', ')} 의 콘티가 없어 컷마다 따로 만듭니다`)
@@ -522,9 +532,23 @@ function derivedPlan(ctx: PlanContext, asset: Asset, project: Project, view: str
   return { kind: 'assets_generate', target, model, params: imageParams(ctx.models, model, project, '1:1', 'high'), prompt: built.text, refs: [], source: 'generated', lint: built.warnings }
 }
 
+/** 승인(잠김) 컷은 생성 대상에서 뺀다 — 뺀 컷은 카드 메모로 알린다. 전부 잠겼으면 PlanError */
+function withoutLocked(seq: Sequence, nos: string[], stage: 'conti' | 'image', notes: string[]): string[] {
+  const locked = nos.filter((no) => {
+    const sh = liveShots(seq).find((s) => s.no === no)
+    return !!sh && isStageLocked(sh, stage)
+  })
+  if (!locked.length) return nos
+  notes.push(`승인(잠김) 컷 제외: ${locked.join(', ')}`)
+  const left = nos.filter((no) => !locked.includes(no))
+  if (!left.length) throw new PlanError(`고른 컷이 모두 승인(잠김) 상태입니다: ${locked.join(', ')} — 승인을 풀어야 다시 만들 수 있습니다`)
+  return left
+}
+
 function requireCurrent(seq: Sequence, no: string): { shot: Shot; file: string; versionId: string } {
   const shot = liveShots(seq).find((s) => s.no === no)
   if (!shot) throw new PlanError(`샷 없음: ${seq.seq} ${no}`)
+  if (isStageLocked(shot, 'conti')) throw new PlanError(`${no} 는 승인(잠김) 상태입니다 — 승인을 풀어야 고칠 수 있습니다`)
   const v = currentContiVersion(shot)
   if (!v) throw new PlanError(`${no}: 편집할 콘티 이미지가 아직 없습니다 (먼저 생성)`)
   return { shot, file: v.file, versionId: v.id }

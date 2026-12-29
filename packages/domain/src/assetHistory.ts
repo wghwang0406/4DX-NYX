@@ -1,5 +1,5 @@
 // 에셋 수정 히스토리 — 글(이름·외형·프로필·Voice …)과 이미지 버전이 언제, 누구 손으로 바뀌었는지.
-// 저장은 ProjectStore 한 곳(.conti/episodes/{ep}/asset-history.ndjson, 한 줄 = 한 변경). 여기는 비교·스냅샷 순수 함수.
+// 저장은 ProjectStore 한 곳(.conti/asset-history.ndjson — 프로젝트 전체, 한 줄 = 한 변경). 여기는 비교·스냅샷 순수 함수.
 import type { Asset } from './schemas'
 
 /** 히스토리에 남기는 글 필드 (koSync 같은 내부 기록은 뺀다) */
@@ -16,6 +16,10 @@ export const ASSET_HISTORY_FIELDS = [
   'state',
   'subkind',
   'usedIn',
+  'baseId',
+  'variantKo',
+  'ownerTag',
+  'status',
 ] as const
 export type AssetHistoryField = (typeof ASSET_HISTORY_FIELDS)[number]
 
@@ -40,6 +44,9 @@ export interface AssetHistoryEntry {
   assetId: string
   tag: string
   by: AssetEditBy
+  /** 누가 (팀 서버의 사용자 — 혼자 쓰는 설치형은 비어 있다). AI 면 그 AI 를 부른 사람 */
+  userId?: string
+  userName?: string
   action: AssetHistoryAction
   note?: string
   changes: AssetHistoryChange[]
@@ -53,6 +60,10 @@ export interface AssetWriteMeta {
   by?: AssetEditBy
   action?: AssetHistoryAction
   note?: string
+  userId?: string
+  userName?: string
+  /** 사람이 고칠 때 본 에셋 rev — 그 사이 다른 사람이 고쳤으면 ConflictError (생성·자동 맞춤은 비워 둔다) */
+  expectedRev?: number
 }
 
 export function assetSnapshot(a: Asset): AssetHistoryEntry['snapshot'] {

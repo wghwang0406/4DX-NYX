@@ -4,7 +4,7 @@ import { readFile, copyFile, mkdir, readdir, stat, writeFile } from 'node:fs/pro
 import { randomUUID } from 'node:crypto'
 import { ProjectStore, MdWatcher, readText, writeAtomic, sha256 } from '@conti/core'
 import { splitScenes, textToLines, seqIdFromSceneNumber, extractPdfLines, type SourceLine } from '@conti/screenplay'
-import { KO_PAIRS, SEQ_ID_RE, VideoModel, VideoPlan, costParams, safeName, videoParams, videoUnits, sentUnits, withKoSync, type KoPairEn } from '@conti/domain'
+import { KO_PAIRS, SEQ_ID_RE, VideoModel, VideoPlan, costParams, isStageLocked, safeName, videoParams, videoUnits, sentUnits, withKoSync, type KoPairEn } from '@conti/domain'
 import type { KoToEnItem } from '@conti/genengine'
 import type { AssetPatch, ImportPick, ImportPreview, ImportSourceInfo, StoreChange } from '../shared/ipc'
 import { toolStatuses } from './diag'
@@ -320,8 +320,11 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     if (!shot) throw new Error('샷이 없습니다')
     const st = stage === 'image' || stage === 'video' ? stage : 'conti'
     if (!shot.panels.some((p) => (p.versions[st] ?? []).some((v) => v.id === versionId))) throw new Error('버전이 없습니다')
-    return s.updateShot(seq, shotId, { stages: { ...shot.stages, [st]: { ...shot.stages[st], currentVersionId: versionId, status: 'review', updatedAt: Date.now() } } })
+    if (isStageLocked(shot, st)) throw new Error(`${shot.no} 는 승인(잠김) 상태입니다 — 승인을 풀어야 버전을 바꿀 수 있습니다`)
+    return s.mutateShot(seq, shotId, (cur) => ({ stages: { ...cur.stages, [st]: { ...cur.stages[st], currentVersionId: versionId, status: 'review', updatedAt: Date.now() } } }))
   })
+  // 승인 = 잠금 (그림이 있는 컷만). approved=false 면 풀기. 바뀐 컷 번호
+  ipcMain.handle('sequence:setApproval', (_e, seq: string, shotIds: string[], stage: 'conti' | 'image' | 'video', approved: boolean) => requireStore().setStageApproval(seq, shotIds, stage, approved))
 
   ipcMain.handle('screenplay:importDialog', async (): Promise<ImportPreview | null> => {
     const s = requireStore()

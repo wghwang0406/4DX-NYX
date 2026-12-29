@@ -1,7 +1,7 @@
 import type { Asset, EpisodeAssets } from '@conti/domain'
 
 // {EP}/character/Character.md — 에셋 사전 뷰 (GenSetup SKILL.md §4-A 형식).
-// 진실은 .conti/episodes/{ep}/assets.json 이고 이 파일은 거기서 생성한다.
+// 진실은 .conti/assets.json(프로젝트 전체) 이고, 이 파일은 그중 이 에피소드에 나오는 것(씬 미지정 포함)으로 만든다.
 
 const SECTION: Record<Asset['kind'], string> = { char: '등장체', loc: '배경', prop: '소품' }
 

@@ -9,6 +9,24 @@ export const SeqId = z.string().regex(SEQ_ID_RE, 'S41 · S41_1 · S04_02 형식 
 export const EpId = z.string().regex(/^EP\d{2,}$/, 'EP01 형식')
 export const ShotNo = z.string().regex(/^\d{4}$/, '4자리 샷 번호')
 
+/**
+ * 저장 형식 버전 — 1 과 2 를 읽고 2 로 쓴다. 옛 앱(1 만 아는)은 2 를 거부해서, 모르는 새 필드(담당·관계·rev…)를 몰래 지우며 저장하는 일이 없다.
+ */
+const SchemaVersion = z.union([z.literal(1), z.literal(2)]).default(2).transform((): 2 => 2)
+
+/** 작업 상태 — 담당자와 진행 (컷 단계별·에셋별). 대기 / 제작 중 / 검수 중 / 승인 / 수정 필요 */
+export const WorkStatus = z.enum(['todo', 'doing', 'review', 'approved', 'changes'])
+export type WorkStatus = z.infer<typeof WorkStatus>
+export const Work = z.object({
+  /** 담당자 (사용자 id — 혼자 쓰는 설치형은 'owner') */
+  assignee: z.string().optional(),
+  status: WorkStatus.default('todo'),
+  updatedBy: z.string().optional(),
+  updatedAt: z.number().optional(),
+  note: z.string().optional(),
+})
+export type Work = z.infer<typeof Work>
+
 export const ShotSize = z.enum(['EWS', 'WS', 'MWS', 'MS', 'MCU', 'CU', 'ECU', 'POV', 'INSERT', 'OTS'])
 export type ShotSize = z.infer<typeof ShotSize>
 
@@ -141,8 +159,23 @@ export const Shot = z.object({
   toVideo: z.boolean().optional(),
   /** 영상 설정 (영상 단위의 첫 컷에만) — video.ts */
   videoPlan: VideoPlan.optional(),
+  /** 내용 수정 번호 — 사람·AI 가 내용을 고칠 때만 오른다 (생성 결과 기록은 안 올림). 동시 수정 감지용 */
+  rev: z.number().int().default(0),
+  /** 단계별 담당·작업 상태 */
+  work: z.object({ conti: Work.optional(), image: Work.optional(), video: Work.optional() }).optional(),
+  /** 연출 의도 (글 콘티) — 이 컷이 왜 있는지, 원문에 없는 것을 더했으면 그 근거 */
+  intentKo: z.string().optional(),
+  /** 연속성 — 화면 방향(인물·차량이 움직이는 쪽), 시선, 180° 축 메모 */
+  continuity: z.object({ screenDir: z.enum(['L→R', 'R→L', '—']).optional(), eyeline: z.string().optional(), axisNote: z.string().optional() }).optional(),
+  /** 다음 컷으로 넘어가는 방식 (CUT · MATCH CUT · DISSOLVE …) — 글 콘티 출력용 */
+  transition: z.string().optional(),
+  /** 화면에 나오지 않고 언급만 되는 에셋 (@태그) — 참고용, 생성 레퍼런스로는 쓰지 않는다 */
+  mentions: z.array(z.string()).optional(),
 })
 export type Shot = z.infer<typeof Shot>
+
+/** 이 단계가 승인(잠김)됐나 — 잠긴 컷은 재생성·버전 바꾸기를 하지 않는다 */
+export const isStageLocked = (shot: Pick<Shot, 'stages'>, stage: 'conti' | 'image' | 'video') => shot.stages[stage].status === 'approved'
 
 // ── 시퀀스 ─────────────────────────────────────────────────────────────────
 
@@ -160,7 +193,7 @@ export const ShotGroup = z.object({
 export type ShotGroup = z.infer<typeof ShotGroup>
 
 export const Sequence = z.object({
-  schemaVersion: z.literal(1).default(1),
+  schemaVersion: SchemaVersion,
   seq: SeqId,
   ep: EpId,
   rev: z.number().int().default(0),
@@ -224,12 +257,25 @@ export const Asset = z.object({
   koSync: z.record(z.string(), z.object({ en: z.string(), ko: z.string(), diffKo: z.array(z.string()).optional() })).optional(),
   views: z.record(z.string(), z.array(Version)).default({}),
   soul: z.object({ id: z.string(), model: z.string(), status: z.string() }).optional(),
+  /** 이 에셋이 화면에 나오는 씬 — 언급만 되는 씬은 넣지 않는다 */
   usedIn: z.array(SeqId).default([]),
+  /** 내용 수정 번호 (동시 수정 감지). 이미지 생성 결과는 안 올린다 */
+  rev: z.number().int().default(0),
+  /** 변형 원본 에셋 id — 여동수 B 는 여동수 A 의 변형 (의상·연령·상황이 다름). 이름이 비슷하다고 합치지 않는다 */
+  baseId: z.string().optional(),
+  /** 원본과 무엇이 다른가 ("20년 뒤", "한복", "젖은 상태") */
+  variantKo: z.string().optional(),
+  /** 소유자 @태그 (의현의 트럭 → @의현) — 소유일 뿐 그 인물이 화면에 나온다는 뜻이 아니다 */
+  ownerTag: z.string().optional(),
+  /** AI 가 뽑은 직후 = candidate(후보), 사람이 확인하면 confirmed. 예전 에셋은 confirmed */
+  status: z.enum(['candidate', 'confirmed']).default('confirmed'),
+  work: Work.optional(),
 })
 export type Asset = z.infer<typeof Asset>
 
+/** 프로젝트 전체 어셋 라이브러리 (.conti/assets.json) — 모든 에피소드·씬이 같은 원본을 참조한다. ep 는 요청한 에피소드(보기용) */
 export const EpisodeAssets = z.object({
-  schemaVersion: z.literal(1).default(1),
+  schemaVersion: SchemaVersion,
   ep: EpId,
   rev: z.number().int().default(0),
   assets: z.array(Asset).default([]),
@@ -238,8 +284,26 @@ export type EpisodeAssets = z.infer<typeof EpisodeAssets>
 
 // ── 프로젝트 ───────────────────────────────────────────────────────────────
 
+/** 연출 정보 — 전부 선택. 비운 칸은 분석 때 AI 가 시나리오로 제안(aiSuggested 에 그 칸 이름) */
+export const Brief = z.object({
+  genre: z.string().optional(),
+  videoType: z.string().optional(),
+  runtimeSec: z.number().optional(),
+  toneKo: z.string().optional(),
+  directionKo: z.string().optional(),
+  referencesKo: z.string().optional(),
+  pace: z.enum(['slow', 'normal', 'fast']).optional(),
+  breathKo: z.string().optional(),
+  cameraStyleKo: z.string().optional(),
+  notesKo: z.string().optional(),
+  /** 대사 묶음 허용 — 켜면 투숏·OTS 로 주고받는 대사를 한 컷에 여러 줄 둘 수 있다 (기본: 대사 한 줄 = 한 컷) */
+  groupDialogue: z.boolean().optional(),
+  aiSuggested: z.array(z.string()).optional(),
+})
+export type Brief = z.infer<typeof Brief>
+
 export const Project = z.object({
-  schemaVersion: z.literal(1).default(1),
+  schemaVersion: SchemaVersion,
   id: z.string(),
   code: z.string().regex(/^[A-Z][A-Z0-9_]{1,15}$/, '대문자 코드'),
   title: z.string(),
@@ -287,6 +351,9 @@ export const Project = z.object({
     })
     .default({ mode: 'conti', style: 'live', customEn: '', customKo: '', resolution: '2k', confirmed: false }),
   layoutTemplateId: z.string().default('placeholder-a4-6up'),
+  /** 제작 목적 — video = 시나리오 → 영상까지 / textConti = 글 콘티까지 (나중에 바꿔도 결과는 남는다) */
+  goal: z.enum(['video', 'textConti']).default('video'),
+  brief: Brief.optional(),
   // 시퀀스 → 에피소드 매핑 (config.md Episode Mapping 과 동일)
   episodeMap: z.record(SeqId, EpId).default({}),
   createdAt: z.number(),

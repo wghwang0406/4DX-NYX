@@ -74,6 +74,8 @@ export interface Api {
     updateShot(seq: string, shotId: string, patch: Partial<Shot>): Promise<Sequence>
     /** 버전 기록에서 현재 콘티 버전을 바꾼다 (크레딧 0) */
     setCurrentVersion(seq: string, shotId: string, versionId: string, stage?: 'conti' | 'image' | 'video'): Promise<Sequence>
+    /** 승인 = 잠금 (그림이 있는 컷만, 잠긴 컷은 재생성·버전 바꾸기 안 됨). approved=false 면 풀기. 바뀐 컷 번호 */
+    setApproval(seq: string, shotIds: string[], stage: 'conti' | 'image' | 'video', approved: boolean): Promise<string[]>
     /** 멀티샷 — 이어지는 2~9컷 묶기 / 묶음 설정 / 풀기 */
     group(seq: string, shotIds: string[], opts?: { image?: 'each' | 'grid'; video?: 'cuts' | 'multishot' | 'oneTake' }): Promise<void>
     updateGroup(seq: string, groupId: string, patch: { image?: 'each' | 'grid'; video?: 'cuts' | 'multishot' | 'oneTake' }): Promise<void>

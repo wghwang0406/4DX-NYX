@@ -215,7 +215,7 @@ function createWindow(): BrowserWindow {
         const onDisk = async () => {
           const root = ipcHandle!.currentRoot()!
           const { readFile } = await import('node:fs/promises')
-          return JSON.parse(await readFile(join(root, '.conti/episodes/EP01/assets.json'), 'utf8')).assets[0] as Record<string, unknown>
+          return JSON.parse(await readFile(join(root, '.conti/assets.json'), 'utf8')).assets[0] as Record<string, unknown>
         }
         try {
           // 1) 화면만 열어도(카드 접힘) 자동 맞춤: 예전 외형은 합쳐서 하나로, 한글 없는 Voice·프로필은 번역
@@ -587,7 +587,7 @@ function createWindow(): BrowserWindow {
           r.ms = Date.now() - t0
           r.detail = await js(`document.querySelector('${A} [data-testid=asset-detail]')?.textContent.slice(0, 400)`)
           const { readFile } = await import('node:fs/promises')
-          const a = (JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/episodes/EP01/assets.json'), 'utf8')).assets as Array<Record<string, string>>).find((x) => x.tag === '@해수')!
+          const a = (JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/assets.json'), 'utf8')).assets as Array<Record<string, string>>).find((x) => x.tag === '@해수')!
           r.saved = { ko: a.descriptionKo, en: a.anchorEn }
         } catch (e) {
           r.error = String((e as Error).stack ?? e)
@@ -728,7 +728,7 @@ function createWindow(): BrowserWindow {
             await h.spendDecide(editReq.requestId, 'approved')
             for (let i = 0; i < 100 && !['done', 'failed'].includes(h.spendList().find((x) => x.requestId === editReq.requestId)?.status ?? ''); i++) await wait(300)
             const { readFile } = await import('node:fs/promises')
-            const ea = JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/episodes/EP01/assets.json'), 'utf8'))
+            const ea = JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/assets.json'), 'utf8'))
             const a = ea.assets.find((x: { tag: string }) => x.tag === '@의현_underwater')
             const vs = a.views.sheet as Array<{ n: number; source: string; file: string }>
             r.editResult = { status: h.spendList().find((x) => x.requestId === editReq.requestId)?.status, last: vs[vs.length - 1] }

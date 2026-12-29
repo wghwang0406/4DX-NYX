@@ -16,6 +16,10 @@ const FIELD_LABEL: Record<AssetHistoryField, string> = {
   state: '상태',
   subkind: '종류',
   usedIn: '나오는 씬',
+  baseId: '변형 원본',
+  variantKo: '변형 차이',
+  ownerTag: '소유자',
+  status: '확정 여부',
 }
 const BY_LABEL: Record<AssetEditBy, string> = { user: '사람', ai: 'AI 채팅', auto: '자동 맞춤', gen: '이미지 생성', restore: '되돌림' }
 const ACTION_LABEL: Record<AssetHistoryEntry['action'], string> = {

@@ -6,7 +6,7 @@ import { copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'nod
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { absPath, sha256, writeAtomic, type ProjectStore } from '@conti/core'
-import { PROJECT_DIRS, Version, assetFileName, shotFileName, type Shot, type VersionSource } from '@conti/domain'
+import { LockedError, PROJECT_DIRS, Version, assetFileName, isStageLocked, shotFileName, type Shot, type VersionSource } from '@conti/domain'
 import { CliError, remoteState, type CliParams, type HiggsfieldCli } from './cli'
 import { downloadTo, imageDims, type FetchLike } from './download'
 import { refusalHint, type CodexImageRunner } from './codex-image'
@@ -20,6 +20,9 @@ export const TERMINAL: ReadonlySet<JobStatus> = new Set(['done', 'failed', 'canc
 export const JobRecord = z.object({
   id: z.string(),
   requestId: z.string(),
+  /** 누가 요청·승인했나 (팀 서버의 사용자 id — 혼자 쓰는 설치형은 비어 있다) */
+  requestedBy: z.string().optional(),
+  approvedBy: z.string().optional(),
   kind: z.string(),
   target: z.any(),
   model: z.string(),
@@ -209,6 +212,16 @@ export class JobService {
     const cap = this.dailyCap()
     if (cap > 0 && this.countToday() + plans.length > cap) {
       throw new JobCapError(`하루 생성 상한(${cap}장)을 넘습니다 — 오늘 ${this.countToday()}장 + 요청 ${plans.length}장. 프로젝트 설정에서 상한을 올리거나 내일 다시 하세요.`)
+    }
+    // 승인(잠김) 컷에는 작업을 걸지 않는다 — 계획에서 이미 빠지지만, 다른 길(MCP·재시도)로 들어와도 여기서 막는다
+    for (const p of plans) {
+      if (p.target.type !== 'shot') continue
+      const t = p.target
+      const seq = this.o.store.getSequence(t.seq)
+      const ids = t.grid ? t.grid.shotIds : [t.shotId]
+      const stage = t.stage ?? 'conti'
+      const locked = ids.map((id) => seq?.shots.find((x) => x.id === id)).filter((x): x is Shot => !!x && isStageLocked(x, stage))
+      if (locked.length) throw new LockedError(`승인(잠김)된 컷입니다: ${locked.map((x) => x.no).join(', ')} — 승인을 풀어야 다시 만들 수 있습니다`)
     }
     const ids = plans.map(() => randomUUID())
     const out: JobRecord[] = []
@@ -526,16 +539,17 @@ export class JobService {
   private async applyVersion(j: JobRecord, version: Version) {
     if (j.target.type === 'shot') {
       const t = j.target
-      const seq = this.o.store.getSequence(t.seq)
-      const shot = seq?.shots.find((s) => s.id === t.shotId)
-      if (!seq || !shot) throw new Error(`샷이 사라졌습니다: ${t.seq} ${t.shotNo} (파일은 ${version.file})`)
-      const panels = shot.panels.length ? shot.panels.map((p) => ({ ...p })) : [{ id: randomUUID(), index: 0, annotations: [], versions: { conti: [], image: [] } }]
+      if (!this.o.store.getSequence(t.seq)?.shots.some((s) => s.id === t.shotId)) throw new Error(`샷이 사라졌습니다: ${t.seq} ${t.shotNo} (파일은 ${version.file})`)
       const stage = stageOf(t)
-      panels[0] = { ...panels[0], versions: { ...panels[0].versions, [stage]: [...(panels[0].versions[stage] ?? []), version] } }
-      const stages: Shot['stages'] = { ...shot.stages, [stage]: { ...shot.stages[stage], status: 'review', currentVersionId: version.id, inputHash: j.inputHash, lastJobId: j.id, updatedAt: Date.now() } }
-      // 콘티가 새로 바뀌었는데 그 콘티로 만든 이미지가 이미 있으면, 이미지는 재생성 필요
-      if (stage === 'conti' && shot.stages.image.currentVersionId) stages.image = { ...shot.stages.image, status: 'stale', updatedAt: Date.now() }
-      await this.o.store.updateShot(t.seq, t.shotId, { panels, stages })
+      // 저장 직전의 최신 샷 위에 버전을 덧붙인다 — 같은 컷의 다른 작업이 동시에 끝나도 서로 지우지 않는다
+      await this.o.store.mutateShot(t.seq, t.shotId, (shot) => {
+        const panels = shot.panels.length ? shot.panels.map((p) => ({ ...p })) : [{ id: randomUUID(), index: 0, annotations: [], versions: { conti: [], image: [] } }]
+        panels[0] = { ...panels[0], versions: { ...panels[0].versions, [stage]: [...(panels[0].versions[stage] ?? []), version] } }
+        const stages: Shot['stages'] = { ...shot.stages, [stage]: { ...shot.stages[stage], status: 'review', currentVersionId: version.id, inputHash: j.inputHash, lastJobId: j.id, updatedAt: Date.now() } }
+        // 콘티가 새로 바뀌었는데 그 콘티로 만든 이미지가 이미 있으면, 이미지는 재생성 필요 (승인된 이미지는 그대로)
+        if (stage === 'conti' && shot.stages.image.currentVersionId && !isStageLocked(shot, 'image')) stages.image = { ...shot.stages.image, status: 'stale', updatedAt: Date.now() }
+        return { panels, stages }
+      })
       return
     }
     // 배경 폴백은 파일만 (기록은 작업 기록으로 충분 — 다음 계획이 파일 존재로 판단)
@@ -553,20 +567,18 @@ export class JobService {
     const ids = t.grid ? t.grid.shotIds : [t.shotId]
     const stage = stageOf(t)
     for (const id of ids) {
-      const shot = this.o.store.getSequence(t.seq)?.shots.find((s) => s.id === id)
-      if (!shot || !['queued', 'running'].includes(shot.stages[stage].status)) continue
-      await this.o.store.updateShot(t.seq, id, { stages: { ...shot.stages, [stage]: { ...shot.stages[stage], status: shot.stages[stage].currentVersionId ? 'review' : 'none', updatedAt: Date.now() } } })
+      if (!this.o.store.getSequence(t.seq)?.shots.some((s) => s.id === id)) continue
+      await this.o.store.mutateShot(t.seq, id, (shot) =>
+        ['queued', 'running'].includes(shot.stages[stage].status) ? { stages: { ...shot.stages, [stage]: { ...shot.stages[stage], status: shot.stages[stage].currentVersionId ? 'review' : 'none', updatedAt: Date.now() } } } : null,
+      )
     }
   }
 
   private async setShotStage(j: JobRecord, status: 'queued' | 'running' | 'failed') {
     const t = j.target as Extract<JobTarget, { type: 'shot' }>
-    const seq = this.o.store.getSequence(t.seq)
-    const shot = seq?.shots.find((s) => s.id === t.shotId)
-    if (!seq || !shot) return
+    if (!this.o.store.getSequence(t.seq)?.shots.some((s) => s.id === t.shotId)) return
     const stage = stageOf(t)
-    if (shot.stages[stage].status === status) return
-    await this.o.store.updateShot(t.seq, t.shotId, { stages: { ...shot.stages, [stage]: { ...shot.stages[stage], status, lastJobId: j.id, updatedAt: Date.now() } } })
+    await this.o.store.mutateShot(t.seq, t.shotId, (shot) => (shot.stages[stage].status === status ? null : { stages: { ...shot.stages, [stage]: { ...shot.stages[stage], status, lastJobId: j.id, updatedAt: Date.now() } } }))
   }
 }
 

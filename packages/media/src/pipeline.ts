@@ -345,6 +345,7 @@ export async function importVideo(d: VideoImportDeps, req: VideoImportRequest): 
     })
     return {
       id: randomUUID(),
+      rev: 0,
       no: s.no,
       sizeCode: s.sizeCode,
       angle: s.angle,
@@ -423,6 +424,7 @@ async function importAudio(
     const start = base.length ? Math.max(...base.map((s) => Number(s.no))) + 10 : 10
     const add: Shot[] = asr.segments.map((l, i) => ({
       id: randomUUID(),
+      rev: 0,
       no: String(start + i * 10).padStart(4, '0'),
       durationSec: Math.max(0.6, Math.round((l.t1 - l.t0) * 1000) / 1000),
       tc: { inMs: Math.round(l.t0 * 1000), outMs: Math.round(l.t1 * 1000) },

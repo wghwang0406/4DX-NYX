@@ -275,7 +275,7 @@ describe('assets', () => {
     expect(md).toContain('# 에셋 사전 — EP01')
     expect(md).toContain('### @해수\n- kind: human / state: base\n- 설명: 검은 단발, 야상\n- 앵커: 28yo')
     expect(md).toContain('## 배경\n\n### @loc_카페\n- state: day')
-    expect(JSON.parse(await readFile(join(root, '.conti', 'episodes', 'EP01', 'assets.json'), 'utf8')).assets).toHaveLength(2)
+    expect(JSON.parse(await readFile(join(root, '.conti', 'assets.json'), 'utf8')).assets).toHaveLength(2)
   })
 
   it('one writer per field: English given → its Korean pair is dropped (the app translates); Korean only → kept (the app writes English)', async () => {

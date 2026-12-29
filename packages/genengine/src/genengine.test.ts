@@ -635,6 +635,25 @@ describe('image stage (콘티 → 최종 이미지)', () => {
     expect(r2.plans[0].refs.map((x) => x.label)).toContain('S41 배경')
   })
 
+  it('approved (locked) shots are left out of plans and refused by JobService', async () => {
+    const { store } = await makeProject('img-lock')
+    await addConti(store, '0020')
+    await addConti(store, '0030')
+    await store.setStageApproval('S41', ['b'], 'conti', true)
+    const r = await planRequest({ store, models }, 'conti_generate', { seq: 'S41', shots: ['0020', '0030'], style: 'sketch' }, 'approved')
+    expect(r.plans.map((p) => (p.target as { shotNo: string }).shotNo)).toEqual(['0030'])
+    expect(r.notes.join()).toMatch(/승인\(잠김\) 컷 제외: 0020/)
+    await expect(planRequest({ store, models }, 'conti_generate', { seq: 'S41', shots: ['0020'], style: 'sketch' }, 'approved')).rejects.toThrow(/모두 승인/)
+    await expect(planRequest({ store, models }, 'image_edit', { seq: 'S41', shotNo: '0020', instructionEn: 'x' }, 'approved')).rejects.toThrow(/승인\(잠김\)/)
+    // 다른 길로 들어와도 작업 등록에서 막는다
+    const fakeDir = await mkdtemp(join(tmpdir(), 'fakehf-'))
+    const svc = new JobService({ store, cli: new RealHiggsfieldCli({ bin: await fakeBin(fakeDir), env: { ...process.env, FAKE_HF_DIR: fakeDir, FAKE_HF_URL: httpUrl } }), pollMs: 30 })
+    await svc.init()
+    const plan = { ...r.plans[0], target: { ...(r.plans[0].target as object), shotId: 'b', shotNo: '0020' } } as (typeof r.plans)[number]
+    await expect(svc.submit('req-lock', [plan])).rejects.toThrow(/승인\(잠김\)된 컷입니다: 0020/)
+    expect(svc.list('req-lock')).toHaveLength(0)
+  })
+
   it('JobService writes EP/Image/SEQ and stages.image, keeps conti; new conti marks image stale', async () => {
     const { root, store } = await makeProject('img-jobs')
     await addConti(store, '0030')

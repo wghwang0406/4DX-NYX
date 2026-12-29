@@ -31,7 +31,7 @@ const AssetInput = z.object({
 export const assetTools = [
   defineTool({
     name: 'assets_list',
-    description: '에피소드 에셋 목록 (.conti/episodes/{ep}/assets.json). kind 로 char/loc/prop 필터. 기본 응답은 views·masterProfileEn·voiceEn 을 뺀다.',
+    description: '프로젝트 전체 에셋 목록 (.conti/assets.json — 모든 에피소드가 공유, ep 는 보기용). kind 로 char/loc/prop 필터. 기본 응답은 views·masterProfileEn·voiceEn 을 뺀다.',
     input: { ep: EpId, kind: AssetKind.optional(), fields },
     handler: async ({ ep, kind, fields }, { store }) => {
       const ea = await store.listAssets(ep)
