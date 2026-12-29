@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
+import WebUser from '../components/WebUser'
 import { FolderOpen, FolderPlus, Clock, Settings, X } from 'lucide-react'
 import { useProject } from '../state/project'
 import SettingsView from './SettingsView'
 
 export default function StartScreen() {
   const { openDialog, openPath, create, loading, error, clearError } = useProject()
+  const web = window.conti.mode === 'web'
   const [recent, setRecent] = useState<Array<{ root: string; title: string; code: string; openedAt: number }>>([])
   const [title, setTitle] = useState('')
   const [code, setCode] = useState('')
@@ -45,7 +47,8 @@ export default function StartScreen() {
             <Settings size={13} /> 설정
           </button>
         </div>
-        <p className="mt-1 text-muted">프로젝트 폴더를 열거나 새로 만듭니다. 폴더에 config.md 가 있으면 그대로 읽습니다.</p>
+        <p className="mt-1 text-muted">{web ? '팀 서버 — 관리자가 공유한 프로젝트를 고르세요' : '프로젝트 폴더를 열거나 새로 만듭니다. 폴더에 config.md 가 있으면 그대로 읽습니다.'}</p>
+        {web && <WebUser />}
 
         {error && (
           <div className="mt-4 rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-[12.5px] text-red-300">
@@ -56,7 +59,7 @@ export default function StartScreen() {
           </div>
         )}
 
-        <div className="mt-6 grid grid-cols-2 gap-3">
+        {!web && <div className="mt-6 grid grid-cols-2 gap-3">
           <button
             disabled={loading}
             onClick={() => void openDialog()}
@@ -79,7 +82,7 @@ export default function StartScreen() {
               <div className="text-[11.5px] text-muted">폴더·config.md 자동 생성</div>
             </div>
           </button>
-        </div>
+        </div>}
 
         {showCreate && (
           <div className="mt-3 rounded-lg border border-line p-4">
@@ -116,7 +119,7 @@ export default function StartScreen() {
         {recent.length > 0 && (
           <div className="mt-6">
             <div className="mb-2 flex items-center gap-1.5 text-[11.5px] font-semibold text-muted">
-              <Clock size={12} /> 최근
+              <Clock size={12} /> {web ? '공유된 프로젝트' : '최근'}
             </div>
             {recent.map((r) => (
               <button
@@ -128,7 +131,7 @@ export default function StartScreen() {
                   <span className="font-mono text-[11px] text-accent">{r.code}</span>
                   <span className="ml-2">{r.title}</span>
                 </span>
-                <span className="truncate pl-4 text-[11px] text-muted">{r.root}</span>
+                {!web && <span className="truncate pl-4 text-[11px] text-muted">{r.root}</span>}
               </button>
             ))}
           </div>

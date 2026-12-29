@@ -5,6 +5,7 @@ import type { LayoutApi } from '../shared/layout-ipc'
 import type { VideoApi, VideoProgress } from '../shared/video-ipc'
 import type { AppApi, UpdateInfo } from '../shared/app-ipc'
 import type { CreditsApi, CreditsView, NotifyApi, NotifyItem } from '../shared/notify-ipc'
+import type { TeamApi } from '../shared/team-ipc'
 
 /**
  * window.conti 를 만든다 — 같은 모양을 두 통로가 쓴다: 설치형(Electron preload → ipc) / 팀 서버 웹(브라우저 → HTTP RPC + SSE).
@@ -57,6 +58,7 @@ const api: Api = {
   },
   screenplay: {
     importDialog: () => t.invoke('screenplay:importDialog'),
+    importUpload: (rel) => t.invoke('screenplay:importUpload', rel),
     commit: (sourceId, picks) => t.invoke('screenplay:commit', sourceId, picks),
     sources: () => t.invoke('screenplay:sources'),
     open: (rel) => t.invoke('screenplay:open', rel),
@@ -144,6 +146,20 @@ const credits: CreditsApi = {
   get: (force) => t.invoke('credits:get', force),
 }
 
+const team: TeamApi = {
+  status: () => t.invoke('team:status'),
+  start: (o) => t.invoke('team:start', o),
+  stop: () => t.invoke('team:stop'),
+  me: () => t.invoke('team:me'),
+  users: () => t.invoke('team:users'),
+  addUser: (u) => t.invoke('team:addUser', u),
+  updateUser: (id, patch) => t.invoke('team:updateUser', id, patch),
+  removeUser: (id) => t.invoke('team:removeUser', id),
+  projects: () => t.invoke('team:projects'),
+  share: (root) => t.invoke('team:share', root),
+  unshare: (root) => t.invoke('team:unshare', root),
+}
+
 const auth: AuthApi = {
   status: () => t.invoke('auth:status'),
   login: (tool, opts) => t.invoke('auth:login', tool, opts),
@@ -168,6 +184,7 @@ return {
   app: appApi,
   notify,
   credits,
+  team,
   onNotify: on<NotifyItem>('notify:new'),
   onNotifyOpen: on<NotifyItem>('notify:open'),
   onCredits: on<CreditsView>('credits:changed'),

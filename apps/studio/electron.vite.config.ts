@@ -34,5 +34,7 @@ export default defineConfig({
   renderer: {
     resolve: { alias: { '@': resolve(__dirname, 'src/renderer/src') } },
     plugins: [react(), tailwindcss()],
+    // 앱 창(index.html) + 팀 서버 브라우저(web.html) — 같은 화면, 통로만 다르다
+    build: { rollupOptions: { input: { index: resolve(__dirname, 'src/renderer/index.html'), web: resolve(__dirname, 'src/renderer/web.html') } } },
   },
 })

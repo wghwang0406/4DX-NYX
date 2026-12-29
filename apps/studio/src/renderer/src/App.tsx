@@ -39,7 +39,8 @@ export default function App() {
   useEffect(() => {
     if (!window.conti?.app) return
     // 검증 실행(test=1)은 안내를 띄우지 않는다 — onboarding=1 이면 강제로
-    void window.conti.app.settings().then((s) => setOnboard(q.get('onboarding') === '1' || (!s.onboarded && q.get('test') !== '1')))
+    // 팀 서버 브라우저는 처음 안내를 띄우지 않는다 (안내 완료 기록은 서버 PC 의 앱 설정이라)
+    if (window.conti.mode !== 'web') void window.conti.app.settings().then((s) => setOnboard(q.get('onboarding') === '1' || (!s.onboarded && q.get('test') !== '1')))
     return window.conti.onUpdate((u) => void window.conti.app.settings().then((s) => s.skipVersion !== u.version && setUpdate(u)))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   return (

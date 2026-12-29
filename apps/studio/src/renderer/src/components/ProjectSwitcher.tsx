@@ -62,7 +62,7 @@ export default function ProjectSwitcher({ open: sidebarOpen, title }: { open: bo
                   <span className="block truncate font-mono text-[10.5px] text-muted">{r.root.replace(/^\/Users\/[^/]+/, '~')}</span>
                 </span>
               </button>
-              {r.root !== root && (
+              {r.root !== root && window.conti.mode !== 'web' && (
                 <button
                   onClick={() => void window.conti.api.project.forgetRecent(r.root).then(setRecent)}
                   title="목록에서 빼기 (폴더는 그대로)"
@@ -73,6 +73,7 @@ export default function ProjectSwitcher({ open: sidebarOpen, title }: { open: bo
               )}
             </div>
           ))}
+          {window.conti.mode !== 'web' && <>
           <div className="my-1 border-t border-line" />
           <button onClick={() => pick(switchDialog)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-panel-2">
             <FolderOpen size={13} className="text-muted" /> 다른 프로젝트 열기… <span className="ml-auto text-[10.5px] text-muted">⌘O</span>
@@ -88,6 +89,7 @@ export default function ProjectSwitcher({ open: sidebarOpen, title }: { open: bo
           >
             <FolderPlus size={13} className="text-muted" /> 새 프로젝트… <span className="ml-auto text-[10.5px] text-muted">⇧⌘N</span>
           </button>
+          </>}
           <button onClick={() => pick(close)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted hover:bg-panel-2 hover:text-ink">
             <X size={13} /> 프로젝트 닫기 <span className="ml-auto text-[10.5px]">⇧⌘W</span>
           </button>

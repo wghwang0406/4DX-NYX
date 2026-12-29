@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { CheckCircle2, XCircle, LogIn, LogOut, RefreshCw, ExternalLink, Loader2, AlertTriangle, Stethoscope } from 'lucide-react'
 import type { AccountStatus, AuthEvent, AuthTool, LoginOptions } from '../../../shared/auth-ipc'
 import DiagnosticsView from './DiagnosticsView'
+import TeamServerPanel from '../components/TeamServerPanel'
 import CodexLogin from '../components/CodexLogin'
 
 const LABEL: Record<AuthTool, { name: string; desc: string }> = {
@@ -26,7 +27,13 @@ export default function SettingsView() {
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
-  const [tab, setTab] = useState<'accounts' | 'tools'>(() => (new URLSearchParams(window.location.search).get('settings') === 'tools' ? 'tools' : 'accounts'))
+  // 팀 서버 브라우저는 팀 탭만 (계정 로그인·도구 진단은 서버 PC 의 일)
+  const web = window.conti.mode === 'web'
+  const [tab, setTab] = useState<'accounts' | 'tools' | 'team'>(() => {
+    if (web) return 'team'
+    const q = new URLSearchParams(window.location.search).get('settings')
+    return q === 'tools' ? 'tools' : q === 'team' ? 'team' : 'accounts'
+  })
 
   async function load() {
     setBusy(true)
@@ -84,14 +91,19 @@ export default function SettingsView() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 pt-0">
       <div className="flex items-center gap-1 rounded-md border border-line bg-panel p-0.5 text-[12px] self-start">
-        <button onClick={() => setTab('accounts')} className={`rounded px-3 py-1 ${tab === 'accounts' ? 'bg-accent-soft text-ink' : 'text-muted hover:text-ink'}`}>
+        {!web && <button onClick={() => setTab('accounts')} className={`rounded px-3 py-1 ${tab === 'accounts' ? 'bg-accent-soft text-ink' : 'text-muted hover:text-ink'}`}>
           계정
+        </button>}
+        <button data-testid="settings-tab-team" onClick={() => setTab('team')} className={`rounded px-3 py-1 ${tab === 'team' ? 'bg-accent-soft text-ink' : 'text-muted hover:text-ink'}`}>
+          팀 서버
         </button>
-        <button onClick={() => setTab('tools')} className={`flex items-center gap-1 rounded px-3 py-1 ${tab === 'tools' ? 'bg-accent-soft text-ink' : 'text-muted hover:text-ink'}`}>
+        {!web && <button onClick={() => setTab('tools')} className={`flex items-center gap-1 rounded px-3 py-1 ${tab === 'tools' ? 'bg-accent-soft text-ink' : 'text-muted hover:text-ink'}`}>
           <Stethoscope size={12} /> 도구 진단
-        </button>
+        </button>}
       </div>
-      {tab === 'tools' ? (
+      {tab === 'team' ? (
+        <TeamServerPanel />
+      ) : tab === 'tools' ? (
         <DiagnosticsView />
       ) : (
         <>

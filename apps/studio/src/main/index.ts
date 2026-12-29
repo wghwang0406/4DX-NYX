@@ -1,7 +1,7 @@
 import { app, BrowserWindow, net, protocol, session, shell } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { stat, writeFile } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import { absPath } from '@conti/core'
@@ -305,6 +305,116 @@ function createWindow(): BrowserWindow {
         app.quit()
       }, 2500)
     })
+  } else if (process.env.CONTI_E2E_WEB) {
+    // 팀 서버: 켜기(관리자 처음 만들기) → 계정 → HTTP 권한·파일·업로드·SSE → 두 번째 창(브라우저처럼, preload 없음)으로 로그인해 같은 프로젝트 보기
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        const out = process.env.CONTI_E2E_OUT ?? '/tmp/conti-web.json'
+        const shots = process.env.CONTI_E2E_SHOTDIR
+        const r: Record<string, unknown> = {}
+        const wait = (ms: number) => new Promise((res) => setTimeout(res, ms))
+        let web: BrowserWindow | null = null
+        try {
+          const { dispatch, OWNER } = await import('./rpc')
+          const root = ipcHandle!.currentRoot()!
+          const started = (await dispatch(OWNER, 'team:start', [{ port: 0, admin: { name: '관리자', password: 'admin1' } }])) as { port: number; urls: string[] }
+          const base = `http://127.0.0.1:${started.port}`
+          r.urls = started.urls.length
+          await dispatch(OWNER, 'team:addUser', [{ name: '김작업', password: 'pw1234', role: 'worker' }])
+          await dispatch(OWNER, 'team:addUser', [{ name: '이검수', password: 'pw1234', role: 'reviewer' }])
+          const post = (path: string, body: unknown, cookie?: string, extra: Record<string, string> = { 'x-nyx': '1' }) =>
+            fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...extra, ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) })
+          const login = async (name: string) => {
+            const res = await post('/api/login', { name, password: 'pw1234' })
+            return (res.headers.get('set-cookie') ?? '').split(';')[0]
+          }
+          const rpc = async (cookie: string, ch: string, ...args: unknown[]) => {
+            const res = await post(`/rpc/${ch}`, { args }, cookie)
+            return { status: res.status, body: (await res.json()) as { value?: unknown; error?: string } }
+          }
+          r.noSession = [(await fetch(base + '/api/me')).status, (await post('/rpc/sequence:list', { args: [] })).status, (await post('/api/login', { name: 'x', password: 'y' }, undefined, {})).status]
+          r.badLogin = (await post('/api/login', { name: '김작업', password: 'wrong' })).status
+          const kim = await login('김작업')
+          const lee = await login('이검수')
+          r.recent = ((await rpc(kim, 'project:recent')).body.value as Array<{ title: string }>).map((x) => x.title)
+          r.open = (await rpc(kim, 'project:openPath', root)).status
+          r.seqs = ((await rpc(kim, 'sequence:list')).body.value as unknown[]).length
+          r.localOnly = (await rpc(kim, 'video:pick', 'files')).status
+          r.notShared = (await rpc(kim, 'project:openPath', '/tmp')).status
+          // 파일: Range 206, 프로젝트 밖은 막힘
+          const seq = ipcHandle!.storeSnapshot('S41')!
+          const img = seq.shots.flatMap((x) => x.panels.flatMap((p) => p.versions.image))[0]?.file
+          const ranged = await fetch(`${base}/files/${img.split('/').map(encodeURIComponent).join('/')}`, { headers: { cookie: kim, range: 'bytes=0-99' } })
+          r.range = [ranged.status, (await ranged.arrayBuffer()).byteLength]
+          r.escape = (await fetch(`${base}/files/..%2F..%2F..%2Fetc%2Fpasswd`, { headers: { cookie: kim } })).status
+          // 검수자: 고치기 막힘, 승인은 됨
+          await rpc(lee, 'project:openPath', root)
+          const lib = (await rpc(kim, 'assets:list', 'EP01')).body.value as Array<{ id: string; nameKo: string }>
+          r.reviewerEdit = (await rpc(lee, 'assets:update', 'EP01', lib[0].id, { nameKo: 'x' })).status
+          r.reviewerApprove = (await rpc(lee, 'sequence:setApproval', 'S41', [seq.shots[0].id], 'image', true)).status
+          // SSE: 검수자 브라우저가 작업자의 편집을 실시간으로 받는다
+          const ac = new AbortController()
+          const events: string[] = []
+          void fetch(base + '/events', { headers: { cookie: lee }, signal: ac.signal })
+            .then(async (res) => {
+              const reader = res.body!.getReader()
+              for (;;) {
+                const { value, done } = await reader.read()
+                if (done) break
+                events.push(new TextDecoder().decode(value))
+              }
+            })
+            .catch(() => {})
+          await wait(300)
+          r.workerEdit = (await rpc(kim, 'assets:update', 'EP01', lib[0].id, { nameKo: lib[0].nameKo + ' (팀)' })).status
+          await wait(500)
+          ac.abort()
+          r.sse = events.join('').includes('"ch":"store:change"') && events.join('').includes('"type":"assets"')
+          const hist = (await readFile(join(root, '.conti/asset-history.ndjson'), 'utf8')).trim().split('\n')
+          r.historyBy = JSON.parse(hist[hist.length - 1]).userName
+          await rpc(kim, 'assets:update', 'EP01', lib[0].id, { nameKo: lib[0].nameKo })
+          // 업로드 → 시나리오 미리보기
+          const up = await fetch(`${base}/upload?name=${encodeURIComponent('짧은 대본.txt')}`, { method: 'POST', headers: { cookie: kim, 'x-nyx': '1' }, body: '1. 바닷가 - 낮\n\n수아가 걷는다.\n\n2. 거리 - 밤\n\n의현이 달린다.\n' })
+          const upj = (await up.json()) as { rel: string }
+          const prev = await rpc(kim, 'screenplay:importUpload', upj.rel)
+          r.upload = [up.status, prev.status, ((prev.body.value as { scenes?: unknown[] })?.scenes ?? []).length]
+          r.static = (await (await fetch(base + '/')).text()).includes('/assets/web-')
+          // 두 번째 창 — 브라우저처럼 (preload 없음) 로그인 → 공유 프로젝트 → 샷 표
+          web = new BrowserWindow({ width: 1400, height: 900, show: false, webPreferences: { sandbox: true, contextIsolation: true } })
+          await web.loadURL(base + '/')
+          const wjs = (c: string) => web!.webContents.executeJavaScript(c)
+          const until = async (cond: string, ms: number) => {
+            for (let t = 0; t < ms; t += 200) {
+              if (await wjs(cond).catch(() => false)) return true
+              await wait(200)
+            }
+            return false
+          }
+          r.loginForm = await until(`!!document.querySelector('[data-testid=web-login]')`, 6000)
+          await wjs(`(() => { const set = (sel, v) => { const el = document.querySelector(sel); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })) }; set('[data-testid=web-login-name]', '김작업'); set('[data-testid=web-login-password]', 'pw1234'); return true })()`)
+          await wait(200)
+          await wjs(`document.querySelector('[data-testid=web-login-submit]').click()`)
+          // 위에서 이 세션 말고 다른 세션으로 프로젝트를 열었으니 새 세션은 시작 화면에서 고른다
+          r.startList = await until(`[...document.querySelectorAll('button')].some(b => b.textContent.includes('고래별'))`, 8000)
+          await wjs(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('고래별'))?.click()`)
+          r.webUser = await until(`!!document.querySelector('[data-testid=web-user]')`, 8000)
+          await wjs(`[...document.querySelectorAll('nav button')].find(b => b.title === 'Storyboard / Image')?.click()`)
+          await wait(400)
+          await wjs(`[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
+          r.webRows = await until(`document.querySelectorAll('[data-shot-row]').length > 10`, 8000)
+          r.webImg = await wjs(`[...document.querySelectorAll('img')].map(i => i.getAttribute('src')).find(s => s && s.startsWith('/files/')) ?? null`)
+          await wait(800)
+          r.webImgLoaded = await wjs(`[...document.querySelectorAll('img')].some(i => (i.getAttribute('src') ?? '').startsWith('/files/') && i.naturalWidth > 0)`)
+          if (shots) await writeFile(join(shots, 'web.png'), (await web.webContents.capturePage()).toPNG())
+          r.status = await dispatch(OWNER, 'team:status', [])
+        } catch (e) {
+          r.error = String((e as Error).stack ?? e)
+        }
+        web?.destroy()
+        await writeFile(out, JSON.stringify(r, null, 2))
+        app.quit()
+      }, 2500)
+    })
   } else if (process.env.CONTI_E2E_MERGE) {
     // Storyboard / Image 한 화면: 종류를 바꾸면 그 컷 그림이 보드 ↔ 이미지로(기록은 남음), Image 의 '영상' 체크 → Video 에 그 컷만, 끝 컷 입력 묶기, 이미지 모델 기본값, Video 레퍼런스 직접 고르기
     win.webContents.once('did-finish-load', () => {
@@ -336,7 +446,7 @@ function createWindow(): BrowserWindow {
           // P2: 같은 처리기를 원격(웹) 사용자로 — 기록에 이름, PC 전용 기능은 막힘
           {
             const { dispatch } = await import('./rpc')
-            const remote = { userId: 'u-kim', userName: '김작업', role: 'worker' as const, local: false }
+            const remote = { userId: 'u-kim', userName: '김작업', role: 'worker' as const, local: false, projectRoot: ipcHandle!.currentRoot() }
             const seqs = (await dispatch(remote, 'sequence:list', [])) as unknown[]
             const blocked = await dispatch(remote, 'project:openPath', ['/tmp']).then(() => 'allowed', (e: { status?: number }) => e.status)
             const missing = await dispatch(remote, 'no:such', []).then(() => 'ok', (e: { status?: number }) => e.status)

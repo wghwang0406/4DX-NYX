@@ -28,7 +28,28 @@ export default function SourceView() {
   const [err, setErr] = useState<string | null>(null)
   const [videoOpen, setVideoOpen] = useState(() => new URLSearchParams(window.location.search).get('video') === '1')
 
+  // 팀 서버 브라우저: 파일 대화상자 대신 이 PC 의 파일을 서버로 올린다
+  const web = window.conti.mode === 'web'
+  const fileRef = useRef<HTMLInputElement>(null)
+  async function uploadPick(f: File) {
+    setErr(null)
+    setBusy(true)
+    try {
+      const r = await fetch(`/upload?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'x-nyx': '1' }, body: f })
+      const j = (await r.json()) as { rel?: string; error?: string }
+      if (!r.ok || !j.rel) throw new Error(j.error ?? '올리지 못했습니다')
+      show(await window.conti.api.screenplay.importUpload(j.rel))
+      setMadeNow([])
+      void loadSources()
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function pick() {
+    if (web) return fileRef.current?.click()
     setErr(null)
     setBusy(true)
     try {
@@ -173,12 +194,27 @@ export default function SourceView() {
           </div>
           <div className="flex shrink-0 gap-2">
             <button
-              disabled={busy}
+              disabled={busy || web}
               onClick={() => setVideoOpen(true)}
+              title={web ? '영상 가져오기는 아직 서버 PC 의 앱에서만 됩니다 (큰 영상 파일을 그 자리에서 읽기 때문)' : undefined}
               className="flex items-center gap-2 rounded-md border border-line px-3 py-1.5 text-[12.5px] hover:bg-panel-2 disabled:opacity-50"
             >
               <Film size={14} /> 영상 가져오기
             </button>
+            {web && (
+              <input
+                ref={fileRef}
+                data-testid="web-screenplay-file"
+                type="file"
+                accept=".pdf,.txt,.md,.fountain"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  e.target.value = ''
+                  if (f) void uploadPick(f)
+                }}
+              />
+            )}
             <button
               disabled={busy}
               onClick={() => void pick()}

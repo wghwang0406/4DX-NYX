@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import WebUser from './WebUser'
 import { ChevronsLeft, ChevronsRight, ChevronDown, ChevronRight, Folder, FileText, Film, Box, LayoutGrid, Settings, Clapperboard } from 'lucide-react'
 import type { Scene, NavItem } from '../data/sampleScene'
 import { navItems, navLabel } from '../data/sampleScene'
@@ -121,6 +122,7 @@ export default function Sidebar({ open, onToggle, projectTitle, scenes, activeSe
         </nav>
 
         <div className="mt-auto px-2 pb-3">
+          {window.conti.mode === 'web' && open && <WebUser compact />}
           <CreditsChip open={open} />
           <button
             onClick={onDiagnostics}

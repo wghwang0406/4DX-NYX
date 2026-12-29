@@ -105,6 +105,8 @@ export interface Api {
   }
   screenplay: {
     importDialog(): Promise<ImportPreview | null>
+    /** 팀 서버 브라우저: 올린 파일(.conti/uploads/…)을 시나리오로 미리보기 */
+    importUpload(rel: string): Promise<ImportPreview>
     commit(sourceId: string, picks: ImportPick[]): Promise<Sequence[]>
     sources(): Promise<ImportSourceInfo[]>
     open(rel: string): Promise<ImportPreview>

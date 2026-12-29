@@ -1,5 +1,7 @@
 import { app, BrowserWindow, dialog } from 'electron'
-import { OWNER, currentCaller, handle } from './rpc'
+import { OWNER, RpcError, currentCaller, handle } from './rpc'
+import { Hub } from './hub'
+import { TeamDb } from './team'
 import { join, basename } from 'node:path'
 import { readFile, copyFile, mkdir, readdir, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -21,10 +23,21 @@ import type { ExportKind } from '../shared/layout-ipc'
 import type { LookPatch, ShotEditPatch } from '../shared/ipc'
 import type { AuthTool, LoginOptions } from '../shared/auth-ipc'
 
-let store: ProjectStore | null = null
-let watcher: MdWatcher | null = null
-let host: AgentHost | null = null
-let unsubscribe: (() => void) | null = null
+/**
+ * 열린 프로젝트 하나 = 묶음 (저장소·생성 호스트·md 감시). 프로젝트 폴더마다 하나뿐 — 앱 창과 팀 서버 브라우저가 같은 묶음을 같이 쓴다(단일 writer).
+ * users = 이 묶음을 보고 있는 곳 ('window' 또는 브라우저 세션). 아무도 안 보면 닫는다 (진행 중 생성은 디스크 기록으로 다시 열 때 이어진다).
+ */
+interface Bundle {
+  root: string
+  store: ProjectStore
+  host: AgentHost
+  watcher: MdWatcher
+  users: Set<string>
+  stop(): Promise<void>
+}
+const bundles = new Map<string, Bundle>()
+/** 앱 창이 연 프로젝트 */
+let windowRoot: string | null = null
 const pendingImports = new Map<string, { fileName: string; lines: SourceLine[]; sourceRel: string }>()
 
 const recentPath = () => join(app.getPath('userData'), 'recent.json')
@@ -49,10 +62,24 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     const w = getWindowRaw()
     return w && !w.isDestroyed() && !w.webContents.isDestroyed() ? w : null
   }
-  const broadcast = (change: StoreChange) => getWindow()?.webContents.send('store:change', change)
+  // 푸시는 허브로 — 앱 창 + 팀 서버 브라우저(SSE). 프로젝트 이벤트는 그 프로젝트를 보는 곳에만
+  const hub = new Hub(getWindow, () => windowRoot)
+  /** 지금 요청을 부른 곳이 보는 프로젝트 — 창 = 창이 연 것, 브라우저 = 그 세션이 연 것 */
+  const rootOf = (): string | null => {
+    const c = currentCaller()
+    return c.local ? windowRoot : (c.projectRoot ?? null)
+  }
+  const cur = (): Bundle | null => {
+    const r = rootOf()
+    return r ? (bundles.get(r) ?? null) : null
+  }
+  const broadcast = (change: StoreChange, root = rootOf()) => (root ? hub.pushProject(root, 'store:change', change) : getWindow()?.webContents.send('store:change', change))
   // 앱 전체 — 알림 센터 · 계정 크레딧 (프로젝트가 바뀌어도 하나)
-  const notify = new Notifier(getWindow)
-  const credits = new CreditsService(getWindow, () => new RealHiggsfieldCli({ bin: process.env.CONTI_HIGGSFIELD_BIN || undefined }))
+  const notify = new Notifier(hub.fanout())
+  const credits = new CreditsService(hub.fanout(), () => new RealHiggsfieldCli({ bin: process.env.CONTI_HIGGSFIELD_BIN || undefined }))
+  // 팀 서버 (켜면 생긴다)
+  let team: TeamDb | null = null
+  let teamServer: { stop(): Promise<void> } | null = null
   handle('notify:list', () => notify.list())
   handle('notify:markRead', (_e, ids?: string[]) => notify.markRead(ids))
   handle('notify:clear', () => notify.clear())
@@ -60,46 +87,91 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
   setTimeout(() => void credits.get(), 3000)
   setInterval(() => void credits.get(true), 5 * 60_000).unref()
 
-  async function attach(s: ProjectStore, root: string) {
-    unsubscribe?.()
-    await watcher?.stop()
-    await host?.stop().catch(() => {})
-    store = s
+  /** 이 폴더의 묶음 — 이미 열려 있으면 그것(같은 프로젝트는 저장소 하나), 아니면 연다. s 를 주면 그걸로 */
+  async function openBundle(root: string, s?: ProjectStore): Promise<Bundle> {
+    const open = bundles.get(root)
+    if (open) return open
+    const store = s ?? (await ProjectStore.open(root))
     // 팀 서버: 히스토리에 부른 사람 이름 (혼자 쓰는 창 = OWNER 는 비워 둔다 — 지금과 같다)
-    s.setActor(() => {
+    store.setActor(() => {
       const c = currentCaller()
       return c.userId === OWNER.userId ? {} : { userId: c.userId, userName: c.userName }
     })
-    const unsubStore = s.onChange((e) =>
-      broadcast(e.type === 'project' ? { type: 'project' } : e.type === 'assets' ? { type: 'assets', ep: e.ep } : e.type === 'review' ? { type: 'review' } : { type: 'sequence', seq: e.sequence.seq }),
+    const unsubStore = store.onChange((e) =>
+      broadcast(e.type === 'project' ? { type: 'project' } : e.type === 'assets' ? { type: 'assets', ep: e.ep } : e.type === 'review' ? { type: 'review' } : { type: 'sequence', seq: e.sequence.seq }, root),
     )
-    host = new AgentHost(s, getWindow, undefined, { notify, credits })
+    const host = new AgentHost(store, hub.fanout(() => root), undefined, { notify, credits })
     host.start().catch((err) => console.error('AgentHost start failed', err))
-    watcher = new MdWatcher(s)
-    const unsubWatch = watcher.onPending((list) => broadcast({ type: 'md-pending', count: list.length }))
+    const watcher = new MdWatcher(store)
+    const unsubWatch = watcher.onPending((list) => broadcast({ type: 'md-pending', count: list.length }, root))
     watcher.start()
-    unsubscribe = () => {
-      unsubStore()
-      unsubWatch()
+    const b: Bundle = {
+      root,
+      store,
+      host,
+      watcher,
+      users: new Set(),
+      stop: async () => {
+        unsubStore()
+        unsubWatch()
+        await watcher.stop().catch(() => {})
+        await host.stop().catch(() => {})
+      },
     }
-    const p = s.getProject()
+    bundles.set(root, b)
+    return b
+  }
+
+  /** 그곳이 이 묶음을 더 보지 않는다 — 아무도 안 보면 닫는다 */
+  async function release(root: string | null, who: string) {
+    const b = root ? bundles.get(root) : undefined
+    if (!b) return
+    b.users.delete(who)
+    if (!b.users.size) {
+      bundles.delete(b.root)
+      await b.stop()
+    }
+  }
+
+  /** 앱 창에서 프로젝트 열기 (브라우저 세션은 openForSession) */
+  async function attach(s: ProjectStore, root: string) {
+    const prev = windowRoot
+    const b = await openBundle(root, s)
+    b.users.add('window')
+    windowRoot = root
+    if (prev && prev !== root) await release(prev, 'window')
+    const p = b.store.getProject()
     await pushRecent(root, p.title, p.code)
-    broadcast({ type: 'project' })
+    getWindow()?.webContents.send('store:change', { type: 'project' })
     void refreshMenu()
     return { root, project: p }
   }
 
   /** 프로젝트 닫기 — 진행 중 생성 작업은 디스크에 기록돼 있어 다시 열면 이어서 폴링한다 (JobService 복구) */
   async function detach() {
-    unsubscribe?.()
-    unsubscribe = null
-    await watcher?.stop().catch(() => {})
-    watcher = null
-    await host?.stop().catch(() => {})
-    host = null
-    store = null
-    broadcast({ type: 'project' })
+    const c = currentCaller()
+    if (!c.local) {
+      if (c.session) team?.setSessionRoot(c.session, null)
+      await release(c.projectRoot ?? null, c.session ?? '')
+      hub.pushUser(c.userId, 'store:change', { type: 'project' })
+      return
+    }
+    const prev = windowRoot
+    windowRoot = null
+    await release(prev, 'window')
+    getWindow()?.webContents.send('store:change', { type: 'project' })
     void refreshMenu()
+  }
+
+  /** 브라우저 세션이 공유 프로젝트를 연다 */
+  async function openForSession(session: string, root: string) {
+    if (!team?.isShared(root)) throw new RpcError(403, '팀에 공유되지 않은 프로젝트입니다')
+    const prev = team.session(session)?.root ?? null
+    const b = await openBundle(root)
+    b.users.add(session)
+    team.setSessionRoot(session, root)
+    if (prev && prev !== root) await release(prev, session)
+    return { root, project: b.store.getProject() }
   }
 
   async function openViaDialog() {
@@ -138,7 +210,7 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
         close: () => void detach(),
         settings: () => getWindow()?.webContents.send('menu:settings'),
         recent: () => loadRecent(),
-        current: () => store?.root ?? null,
+        current: () => windowRoot,
       },
       getWindow,
     ).catch((e) => console.error('메뉴 만들기 실패', e))
@@ -146,14 +218,15 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
   app.whenReady().then(() => refreshMenu())
 
   const requireStore = () => {
-    if (!store) throw new Error('열린 프로젝트가 없습니다')
-    return store
+    const b = cur()
+    if (!b) throw new Error('열린 프로젝트가 없습니다')
+    return b.store
   }
 
   handle('project:openDialog', () => openViaDialog())
   handle('project:close', () => detach())
   /** 전환 전에: 진행 중 생성 작업 수 (닫아도 유실되진 않지만 알려 준다) */
-  handle('project:busy', () => ({ jobs: host?.jobs().filter((j) => !['done', 'failed', 'cancelled', 'unknown'].includes(j.status)).length ?? 0 }))
+  handle('project:busy', () => ({ jobs: cur()?.host.jobs().filter((j) => !['done', 'failed', 'cancelled', 'unknown'].includes(j.status)).length ?? 0 }))
   handle('project:forgetRecent', async (_e, root: string) => {
     const list = (await loadRecent()).filter((r) => r.root !== root)
     await writeAtomic(recentPath(), JSON.stringify(list, null, 2))
@@ -174,8 +247,17 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     return attach(s, root)
   })
 
-  handle('project:openPath', async (_e, root: string) => attach(await ProjectStore.open(root), root))
-  handle('project:current', async () => (store ? { root: store.root, project: store.getProject() } : null))
+  handle('project:openPath', async (_e, root: string) => {
+    const c = currentCaller()
+    // 브라우저: 팀에 공유된 프로젝트만 (그 세션이 연다)
+    if (!c.local) return openForSession(c.session ?? '', root)
+    // 이미 열린 묶음이 있으면 다시 읽지 않고 그것을 쓴다 (팀원이 보고 있는 같은 저장소)
+    return bundles.has(root) ? attach(bundles.get(root)!.store, root) : attach(await ProjectStore.open(root), root)
+  })
+  handle('project:current', async () => {
+    const b = cur()
+    return b ? { root: b.root, project: b.store.getProject() } : null
+  })
   // 프로젝트 기본값 일부만 (이미지 엔진·콘티 그림체) — 다른 필드는 MCP project_update 로
   handle('project:setDefaults', async (_e, patch: { imageEngine?: 'higgsfield' | 'codex'; contiStyle?: 'sketch' | 'cinematic'; videoModel?: string | null; imageModel?: string | null }) => {
     const s = requireStore()
@@ -208,7 +290,12 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     if (patch.aspect && /^\d+:\d+$/.test(patch.aspect)) defaults.aspect = patch.aspect
     return s.updateProject({ look, defaults })
   })
-  handle('project:recent', () => loadRecent())
+  handle('project:recent', async () => {
+    const c = currentCaller()
+    // 브라우저: 팀에 공유된 프로젝트 목록
+    if (!c.local) return (team?.projects() ?? []).map((p) => ({ root: p.root, title: p.title, code: p.code, openedAt: p.addedAt }))
+    return loadRecent()
+  })
 
   handle('sequence:list', () => requireStore().listSequences())
   handle('sequence:get', (_e, seq: string) => requireStore().getSequence(seq) ?? null)
@@ -360,8 +447,8 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
   }
 
   /** 새 파일: sources/ 로 복사한 뒤 펼친다 */
-  async function importFile(s: ProjectStore, file: string): Promise<ImportPreview> {
-    const fileName = basename(file)
+  async function importFile(s: ProjectStore, file: string, nameOverride?: string): Promise<ImportPreview> {
+    const fileName = nameOverride ?? basename(file)
     const { lines, hashSource } = await readScreenplayLines(file)
     const rel = `sources/${sha256(hashSource).slice(0, 8)}_${safeName(fileName)}`
     await mkdir(join(s.root, 'sources'), { recursive: true })
@@ -410,6 +497,13 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
   }
 
   // 가져온 시나리오 목록 — 표를 닫아도 다시 펼칠 수 있게
+  // 브라우저에서 올린 시나리오 (POST /upload → .conti/uploads/…) → 지금처럼 미리보기
+  handle('screenplay:importUpload', async (_e, rel: string) => {
+    const s = requireStore()
+    if (!/^\.conti\/uploads\/[^/]+$/.test(rel)) throw new RpcError(400, '올린 파일이 아닙니다')
+    return importFile(s, join(s.root, rel), basename(rel).replace(/^[0-9a-f]{8}__/, ''))
+  })
+
   handle('screenplay:sources', async (): Promise<ImportSourceInfo[]> => {
     const s = requireStore()
     let names: string[] = []
@@ -471,30 +565,30 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     return out
   })
 
-  handle('md:pending', () => watcher?.list().map(({ rel, kind, seq, summary }) => ({ rel, kind, seq, summary })) ?? [])
-  handle('md:accept', (_e, rel: string) => watcher?.accept(rel))
-  handle('md:discard', (_e, rel: string) => watcher?.discard(rel))
+  handle('md:pending', () => cur()?.watcher.list().map(({ rel, kind, seq, summary }) => ({ rel, kind, seq, summary })) ?? [])
+  handle('md:accept', (_e, rel: string) => cur()?.watcher.accept(rel))
+  handle('md:discard', (_e, rel: string) => cur()?.watcher.discard(rel))
 
   handle('diag:tools', () => toolStatuses())
 
   // 영상 콘티 가져오기
-  const video = new VideoService(() => store, getWindow)
+  const video = new VideoService(() => cur()?.store ?? null, hub.fanout(rootOf))
   handle('video:pick', (_e, kind) => video.pick(kind))
   handle('video:suggest', () => video.suggest())
   handle('video:import', async (_e, o) => {
     try {
       const r = await video.import(o)
       const lines = [`샷 ${r.shots}개 · 패널 ${r.panels}개 · 확인 필요 ${r.review}개`, ...(r.ai?.error ? [`AI 분석 실패: ${r.ai.error}`] : []), ...r.warnings.slice(0, 3)]
-      void notify.push({ level: r.ai?.error || r.warnings.length ? 'warn' : 'ok', title: `영상 콘티 가져오기 끝 (${r.seq})`, lines, target: { nav: 'Conti', seq: r.seq }, root: store?.root })
+      void notify.push({ level: r.ai?.error || r.warnings.length ? 'warn' : 'ok', title: `영상 콘티 가져오기 끝 (${r.seq})`, lines, target: { nav: 'Conti', seq: r.seq }, root: cur()?.root })
       return r
     } catch (e) {
-      void notify.push({ level: 'fail', title: '영상 콘티 가져오기 실패', lines: [(e as Error).message], target: { nav: 'Sources' }, root: store?.root })
+      void notify.push({ level: 'fail', title: '영상 콘티 가져오기 실패', lines: [(e as Error).message], target: { nav: 'Sources' }, root: cur()?.root })
       throw e
     }
   })
 
   // 레이아웃 — 템플릿·미리보기·출력
-  const layout = new LayoutService(() => store, getWindow)
+  const layout = new LayoutService(() => cur()?.store ?? null, hub.fanout(rootOf))
   layout.watchTemplates()
   handle('layout:templates', () => layout.list())
   handle('layout:render', (_e, seq: string | null, opts) => layout.render(seq, opts))
@@ -502,10 +596,10 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     const what = kind === 'pdf' ? '시트 PDF' : kind === 'png' ? '시트 PNG' : '애니매틱 영상'
     try {
       const r = await layout.export(seq, kind, opts)
-      void notify.push({ level: 'ok', title: `${what} 저장 (${seq} v${r.version})`, lines: [`${r.files.length}개 파일${r.reused ? ' · 바뀐 게 없어 이전 출력을 그대로 씀' : ''}`], target: { nav: 'Conti', seq }, root: store?.root })
+      void notify.push({ level: 'ok', title: `${what} 저장 (${seq} v${r.version})`, lines: [`${r.files.length}개 파일${r.reused ? ' · 바뀐 게 없어 이전 출력을 그대로 씀' : ''}`], target: { nav: 'Conti', seq }, root: cur()?.root })
       return r
     } catch (e) {
-      void notify.push({ level: 'fail', title: `${what} 저장 실패 (${seq})`, lines: [(e as Error).message], target: { nav: 'Conti', seq }, root: store?.root })
+      void notify.push({ level: 'fail', title: `${what} 저장 실패 (${seq})`, lines: [(e as Error).message], target: { nav: 'Conti', seq }, root: cur()?.root })
       throw e
     }
   })
@@ -515,7 +609,7 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
   handle('layout:duplicate', (_e, id: string, name?: string) => layout.duplicate(id, name))
   handle('layout:openFolder', (_e, id: string) => layout.openFolder(id))
   // 앱 — 첫 실행 안내·새 버전·진단 내보내기
-  const appInfo = new AppInfo(getWindow, () => store)
+  const appInfo = new AppInfo(hub.fanout(), () => cur()?.store ?? null)
   handle('app:version', () => app.getVersion())
   handle('app:settings', () => appInfo.settings())
   handle('app:setSettings', (_e, patch) => appInfo.setSettings(patch))
@@ -572,8 +666,9 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
   })
 
   const requireHost = () => {
-    if (!host) throw new Error('열린 프로젝트가 없습니다')
-    return host
+    const b = cur()
+    if (!b) throw new Error('열린 프로젝트가 없습니다')
+    return b.host
   }
   handle('agent:availability', () => requireHost().availability())
   handle('assets:koToEn', (_e, ep: string, id: string, items: KoToEnItem[]) => requireHost().koToEn(ep, id, items))
@@ -581,7 +676,7 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     try {
       return await requireHost().reconcileKo(ep, ids, force)
     } catch (e) {
-      void notify.push({ level: 'warn', title: `한·영 맞추기 실패 (에셋 ${ids.length}개)`, lines: [(e as Error).message], target: { nav: 'Assets' }, root: store?.root })
+      void notify.push({ level: 'warn', title: `한·영 맞추기 실패 (에셋 ${ids.length}개)`, lines: [(e as Error).message], target: { nav: 'Assets' }, root: cur()?.root })
       throw e
     }
   })
@@ -627,9 +722,81 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
   handle('agent:spendCancel', (_e, id: string) => requireHost().spendCancel(id))
   handle('agent:runTask', (_e, task, seq) => requireHost().runTask(task, seq))
 
+  // ── 팀 서버 (PLAN B: 이 PC 에서 띄우고 팀원은 사내망 브라우저로) ─────────
+  const teamConfigPath = () => join(app.getPath('userData'), 'team.json')
+  const teamDb = () => (team ??= new TeamDb(join(app.getPath('userData'), 'nyx.db')))
+  let teamInfo: { port: number; urls: string[] } | null = null
+  async function startTeam(port: number) {
+    if (teamServer) return teamInfo!
+    const { startTeamServer } = await import('./server')
+    const srv = await startTeamServer({ port, team: teamDb(), hub, staticDir: join(__dirname, '../renderer') })
+    teamServer = srv
+    teamInfo = { port: srv.port, urls: srv.urls }
+    await writeAtomic(teamConfigPath(), JSON.stringify({ enabled: true, port: srv.port }, null, 2))
+    return teamInfo
+  }
+  handle('team:status', () => ({
+    running: !!teamServer,
+    port: teamInfo?.port ?? null,
+    urls: teamInfo?.urls ?? [],
+    clients: hub.clientCount(),
+    users: team ? team.users().length : 0,
+    shared: team?.projects() ?? [],
+    windowRoot,
+    open: [...bundles.values()].map((b) => ({ root: b.root, title: b.store.getProject().title, users: b.users.size })),
+  }))
+  /** 켜기 — 처음이면 관리자 계정을 함께 만든다 (계정이 하나도 없으면 아무도 못 들어오니까) */
+  handle('team:start', async (_e, o: { port?: number; admin?: { name: string; password: string } } = {}) => {
+    const db = teamDb()
+    if (!db.users().some((u) => u.role === 'admin')) {
+      if (!o.admin) throw new RpcError(400, '처음 켤 때는 관리자 계정(이름·비밀번호)을 만드세요')
+      db.addUser(o.admin.name, o.admin.password, 'admin')
+    }
+    // 켤 때 이 창의 프로젝트를 공유 목록에 넣는다
+    const b = windowRoot ? bundles.get(windowRoot) : undefined
+    if (b) db.share({ root: b.root, title: b.store.getProject().title, code: b.store.getProject().code })
+    return startTeam(o.port ?? 8790)
+  })
+  handle('team:stop', async () => {
+    await teamServer?.stop().catch(() => {})
+    teamServer = null
+    teamInfo = null
+    await writeAtomic(teamConfigPath(), JSON.stringify({ enabled: false }, null, 2))
+  })
+  handle('team:me', () => {
+    const c = currentCaller()
+    return { id: c.userId, name: c.userName, role: c.role, local: c.local }
+  })
+  handle('team:users', () => teamDb().users())
+  handle('team:addUser', (_e, u: { name: string; password: string; role: 'admin' | 'worker' | 'reviewer' }) => teamDb().addUser(u.name, u.password, u.role))
+  handle('team:updateUser', (_e, id: string, patch: { role?: 'admin' | 'worker' | 'reviewer'; active?: boolean; password?: string }) => teamDb().updateUser(id, patch))
+  handle('team:removeUser', (_e, id: string) => teamDb().removeUser(id))
+  handle('team:projects', () => teamDb().projects())
+  handle('team:share', async (_e, root?: string) => {
+    const r = root ?? windowRoot
+    if (!r) throw new RpcError(400, '공유할 프로젝트를 여세요')
+    const b = await openBundle(r)
+    if (!b.users.size) b.users.add('share')
+    teamDb().share({ root: r, title: b.store.getProject().title, code: b.store.getProject().code })
+    return teamDb().projects()
+  })
+  handle('team:unshare', (_e, root: string) => {
+    teamDb().unshare(root)
+    return teamDb().projects()
+  })
+  // 앱을 다시 켜면 팀 서버도 (전에 켜 두었으면)
+  void readFile(teamConfigPath(), 'utf8')
+    .then((t) => JSON.parse(t) as { enabled?: boolean; port?: number })
+    .then((c) => (c.enabled && !process.env.CONTI_E2E_OUT ? startTeam(c.port ?? 8790) : null))
+    .catch(() => {})
+
   return {
+    /** 팀 서버 — 검증용 */
+    teamDb,
+    startTeam,
+    hub,
     /** conti-file:// 프로토콜용 — 현재 프로젝트 루트 (없으면 null) */
-    currentRoot: () => store?.root ?? null,
+    currentRoot: () => windowRoot,
     layout,
     video,
     notify,
@@ -638,10 +805,10 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     /** 검증용 — 대화상자 없이 시나리오 파일 미리보기 (PDF·txt) */
     importPreview: (file: string) => importFile(requireStore(), file),
     /** 검증용 — 에이전트 호스트 (승인 요청·미리보기) */
-    agentHost: () => host,
+    agentHost: () => cur()?.host ?? null,
     /** 검증용 — 현재 스토어의 시퀀스 */
-    storeSnapshot: (seq: string) => store?.getSequence(seq),
-    sequenceCount: async () => store?.listSequences().length ?? 0,
+    storeSnapshot: (seq: string) => cur()?.store.getSequence(seq),
+    sequenceCount: async () => cur()?.store.listSequences().length ?? 0,
     openProject: async (root: string) => attach(await ProjectStore.open(root), root),
     /** E2E 검증용: 로그인된 AI 로 한 턴 보내고 이벤트를 모아 돌려준다 */
     e2e: async (prompt: string, seq?: string) => {
@@ -755,8 +922,9 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     shutdown: async () => {
       await auth.stop().catch(() => {})
       layout.stop()
-      await host?.stop().catch(() => {})
-      await watcher?.stop().catch(() => {})
+      await teamServer?.stop().catch(() => {})
+      for (const b of [...bundles.values()]) await b.stop().catch(() => {})
+      bundles.clear()
     },
   }
 }
