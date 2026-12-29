@@ -62,6 +62,9 @@ function createWindow(): BrowserWindow {
     },
   })
   mainWindow = win
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null
+  })
 
   win.once('ready-to-show', () => win.show())
 

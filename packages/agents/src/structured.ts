@@ -51,7 +51,7 @@ export class StructuredError extends Error {
 const DEFAULT_SYSTEM = 'You are a precise film storyboard analyst. Answer only through the structured output. Write Korean for free-text fields unless told otherwise.'
 
 function errKind(msg: string): StructuredError['kind'] {
-  if (/not logged in|authentication|unauthori[sz]ed|\b401\b|login/i.test(msg)) return 'auth'
+  if (/not logged in|authenticat|unauthori[sz]ed|\b401\b|login|oauth|session expired|token (has )?expired/i.test(msg)) return 'auth'
   if (/usage limit|quota|limit reached|out of (extra )?usage|\b429\b/i.test(msg)) return 'usage_limit'
   if (/rate.?limit|too many requests/i.test(msg)) return 'rate_limit'
   return 'other'

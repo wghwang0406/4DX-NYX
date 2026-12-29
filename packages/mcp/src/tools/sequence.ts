@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { SeqId, EpId } from '@conti/domain'
 import { defineTool, type Ctx } from '../context'
-import { loadSceneLines } from '../scene'
+import { loadSceneLines, loadSourceContext } from '../scene'
 import { ToolError, ok, omit, project as pick } from '../util'
 
 const fields = z.array(z.string()).optional().describe('이 키만 돌려준다')
@@ -71,5 +71,12 @@ export const sequenceTools = [
       const lines = await loadSceneLines(ctx.projectRoot, s)
       return ok({ seq, sourceTextHash: s.source.textHash, textHash: s.source.textHash, lines })
     },
+  }),
+  defineTool({
+    name: 'source_context',
+    description:
+      '이 시퀀스가 나온 원작(대본) 전체의 맥락 — scenes(모든 씬 헤딩), clues(연도·날짜·나이·시대어 줄, names 를 주면 그 이름이 나오는 줄도; 줄 번호·씬 번호 포함). 씬 하나만 가져왔어도 시대·인물 나이는 여기서 찾는다. 무료.',
+    input: { seq: SeqId, names: z.array(z.string()).optional().describe('찾을 인물 이름 (한국어, 예: ["수아","의현"])') },
+    handler: async ({ seq, names }, ctx) => ok(await loadSourceContext(ctx.projectRoot, requireSequence(ctx, seq), names ?? [])),
   }),
 ]

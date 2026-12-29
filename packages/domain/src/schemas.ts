@@ -3,7 +3,9 @@ import { VideoModel, VideoPlan } from './video'
 
 // ── 공통 ───────────────────────────────────────────────────────────────────
 
-export const SeqId = z.string().regex(/^S\d{2,}$/, 'S41 형식')
+/** 씬 ID — S41, 하위 씬은 S41_1 / S04_02 (대본 번호 41-1, 4.2). 파일명 {SEQ}_{SHOT}_v{N} 에 그대로 쓰인다 */
+export const SEQ_ID_RE = /^S\d{2,}(?:_\d{1,3})?$/
+export const SeqId = z.string().regex(SEQ_ID_RE, 'S41 · S41_1 · S04_02 형식 (S 뒤 숫자 두 자리 이상)')
 export const EpId = z.string().regex(/^EP\d{2,}$/, 'EP01 형식')
 export const ShotNo = z.string().regex(/^\d{4}$/, '4자리 샷 번호')
 

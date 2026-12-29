@@ -26,7 +26,7 @@ export function shotFileName(p: ShotFileParts): string {
   return `${p.seq}_${p.shot}${key}_v${p.v}.${p.ext}`
 }
 
-const SHOT_FILE = /^(S\d{2,})_(\d{4})(?:-(\d+))?_v(\d+)\.([A-Za-z0-9]+)$/
+const SHOT_FILE = /^(S\d{2,}(?:_\d{1,3})?)_(\d{4})(?:-(\d+))?_v(\d+)\.([A-Za-z0-9]+)$/
 
 export function parseShotFileName(name: string): ShotFileParts | null {
   const m = SHOT_FILE.exec(name.normalize('NFC'))

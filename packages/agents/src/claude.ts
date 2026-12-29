@@ -79,11 +79,20 @@ export async function userMessageLine(m: SendMessage): Promise<string> {
 type J = Record<string, any>
 
 export function classifyError(msg: string): Extract<AgentEvent, { t: 'error' }>['kind'] {
-  if (/not logged in|invalid api key|authentication|unauthori[sz]ed|\b401\b|login required/i.test(msg)) return 'auth'
+  if (/not logged in|invalid api key|authenticat|unauthori[sz]ed|\b401\b|login required|oauth|session expired|token (has )?expired/i.test(msg)) return 'auth'
   if (/\b429\b|overage|usage limit|out of (extra )?usage|quota|limit reached|credit/i.test(msg)) return 'usage_limit'
   if (/rate.?limit|too many requests/i.test(msg)) return 'rate_limit'
   if (/mcp/i.test(msg)) return 'mcp'
   return 'other'
+}
+
+/** AI 오류를 사람이 할 일로 — 로그인 만료·사용량 한도는 원문 대신 무엇을 하면 되는지 */
+export function friendlyAgentError(agent: 'claude' | 'codex', message: string, kind = classifyError(message)): string {
+  const name = agent === 'claude' ? 'Claude' : 'Codex(ChatGPT)'
+  if (kind === 'auth') return `${name} 로그인이 만료됐거나 풀렸습니다 — 설정 › 계정 › ${agent === 'claude' ? 'Claude Code' : 'Codex'} 에서 다시 로그인한 뒤 다시 누르세요 (원문: ${message.slice(0, 120)})`
+  if (kind === 'usage_limit') return `${name} 사용량 한도에 걸렸습니다 — 잠시 뒤 다시 하거나 채팅 위에서 다른 AI 로 바꾸세요 (원문: ${message.slice(0, 120)})`
+  if (kind === 'rate_limit') return `${name} 요청이 너무 잦습니다 — 몇 초 뒤 다시 누르세요`
+  return message
 }
 
 function textOf(content: unknown, limit = 200): string {

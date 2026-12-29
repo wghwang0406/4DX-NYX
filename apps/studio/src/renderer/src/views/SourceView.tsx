@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FileText, Upload, Film, CornerLeftUp, CheckCircle2, X, Loader2 } from 'lucide-react'
-import { buildImportPicks, canMerge, duplicateSeqs, type SceneRowPick } from '@conti/domain'
+import { SEQ_ID_RE, buildImportPicks, canMerge, duplicateSeqs, type SceneRowPick } from '@conti/domain'
 import VideoImport from '../components/VideoImport'
 import type { ImportPreview, ImportSourceInfo } from '../../../shared/ipc'
 import { useProject } from '../state/project'
@@ -145,6 +145,8 @@ export default function SourceView() {
 
   async function commit() {
     if (!preview || !list.length) return
+    const bad = list.filter((p) => !SEQ_ID_RE.test(p.seq)).map((p) => p.seq || '(빈칸)')
+    if (bad.length) return setErr(`씬 번호 형식이 틀렸습니다: ${bad.join(', ')} — S03 처럼 S 뒤에 숫자 두 자리 이상, 하위 씬은 S04_02 처럼 밑줄 (빨간 칸)`)
     setBusy(true)
     try {
       const created = await window.conti.api.screenplay.commit(preview.sourceId, list)
@@ -154,7 +156,7 @@ export default function SourceView() {
       setMadeNow(created.map((q) => q.seq))
       void loadSources()
     } catch (e) {
-      setErr((e as Error).message)
+      setErr((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
     } finally {
       setBusy(false)
     }
@@ -313,7 +315,9 @@ export default function SourceView() {
                           value={p?.seq ?? ''}
                           disabled={merged || done}
                           onChange={(e) => setPicks({ ...picks, [s.index]: { ...p, seq: e.target.value.toUpperCase() } })}
-                          className="w-20 rounded border border-line bg-bg px-1.5 py-0.5 font-mono text-[11.5px] outline-none focus:border-accent disabled:opacity-30"
+                          data-testid="import-seq"
+                          title={included && !merged && !done && !SEQ_ID_RE.test(p?.seq ?? '') ? 'S03 처럼 S 뒤에 숫자 두 자리 이상 (하위 씬은 S04_02)' : undefined}
+                          className={`w-20 rounded border bg-bg px-1.5 py-0.5 font-mono text-[11.5px] outline-none focus:border-accent disabled:opacity-30 ${included && !merged && !done && !SEQ_ID_RE.test(p?.seq ?? '') ? 'border-red-500 text-red-300' : 'border-line'}`}
                         />
                       </td>
                       <td className="px-2 py-1.5">

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { safeName, shotFileName, parseShotFileName, assetFileName } from './naming'
 import { insertShotNo, nextShotNo, childShotNos, renumber } from './shotno'
-import { Sequence, Project } from './schemas'
+import { Sequence, Project, SeqId } from './schemas'
 
 describe('naming', () => {
   it('normalizes NFC and strips illegal chars', () => {
@@ -17,6 +17,11 @@ describe('naming', () => {
     expect(shotFileName({ seq: 'S41', shot: '0020', key: 2, v: 3, ext: 'png' })).toBe('S41_0020-2_v3.png')
     expect(parseShotFileName('S41_0020-2_v3.PNG')).toEqual({ seq: 'S41', shot: '0020', key: 2, v: 3, ext: 'png' })
     expect(parseShotFileName('0010_v1.png')).toBeNull()
+    // 하위 씬 (대본 4.2 → S04_02, 41-1 → S41_1) 도 씬 ID·파일명이 된다
+    expect(parseShotFileName('S04_02_0010_v1.png')).toEqual({ seq: 'S04_02', shot: '0010', key: undefined, v: 1, ext: 'png' })
+    expect(parseShotFileName('S41_1_0020-2_v3.png')).toMatchObject({ seq: 'S41_1', shot: '0020', key: 2 })
+    expect(['S03', 'S41', 'S04_02', 'S41_1'].map((x) => SeqId.safeParse(x).success)).toEqual([true, true, true, true])
+    expect(['S3', 'S1.1', 'S04-02', 's03', ''].map((x) => SeqId.safeParse(x).success)).toEqual([false, false, false, false, false])
   })
   it('asset names', () => {
     expect(assetFileName('char', '해수', 'sheet', 1)).toBe('해수_Character_sheet_v1.png')

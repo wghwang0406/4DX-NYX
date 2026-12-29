@@ -1,7 +1,7 @@
 // @conti/agents — claude / codex CLI 어댑터 공개 API.
 
 export type { AgentKind, AgentDetect, OpenOptions, AgentEvent, AgentSession, AgentAdapter, SendMessage } from './types'
-export { claudeAdapter, buildClaudeArgs, ClaudeParser, parseClaudeEvents, userMessageLine, mcpConfigJson, CLAUDE_ENV, classifyError } from './claude'
+export { claudeAdapter, buildClaudeArgs, ClaudeParser, parseClaudeEvents, userMessageLine, mcpConfigJson, CLAUDE_ENV, classifyError, friendlyAgentError } from './claude'
 export { codexAdapter, buildCodexArgs, CodexParser, parseCodexEvents, codexMcpOverrides, wrapSystemPrompt, generatedImages, CODEX_TOKEN_ENV } from './codex'
 export { LineSplitter, EventQueue, parseJsonLine, parseJsonlText } from './jsonl'
 export { enrichedPath, findBin, probe } from './spawn'

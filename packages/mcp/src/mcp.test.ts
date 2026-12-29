@@ -145,6 +145,16 @@ describe('project / sequence', () => {
     ])
     expect(r.lines.some((l: { n: number }) => l.n === 2)).toBe(false) // blank 제외
   })
+
+  it('source_context: whole-screenplay clues even when only one scene was imported', async () => {
+    const full = ['1. 경성 거리 - 낮', '', '‘1926년 4월 25일’ 신문 게시판 앞 인파.', '수아(19세)가 물동이를 이고 간다.', '', '2. 군산 바닷가 - 낮', '', '수아가 바다 위에 떠 있다.', '파도 소리.'].join('\n')
+    await writeFile(join(root, 'sources', 'full.txt'), full)
+    await theStore.upsertSequence({ seq: 'S02', ep: 'EP01', headingKo: '군산 바닷가 - 낮', source: { sourceId: 'sources/full.txt', lineStart: 6, lineEnd: 9, textHash: 'x', kind: 'screenplay' } } as never)
+    const r = json(await call('source_context', { seq: 'S02', names: ['수아'] }))
+    expect(r.scenes.map((x: { number: string }) => x.number)).toEqual(['1', '2'])
+    expect(r.clues.map((c: { n: number; why: string }) => `${c.n}:${c.why}`)).toEqual(['1:clue', '3:clue', '4:clue', '8:name'])
+    expect(r.clues[1]).toMatchObject({ scene: '1', text: expect.stringContaining('1926년') })
+  })
 })
 
 describe('shots', () => {

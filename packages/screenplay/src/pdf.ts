@@ -13,7 +13,18 @@ const GAP_SPACE = 0.25 // 폰트 높이 대비 — 이보다 넓은 item 간격�
 
 export async function extractPdfLines(data: Uint8Array): Promise<PdfLine[]> {
   // 동적 import: 렌더러/테스트에서 이 모듈을 import 만 해도 pdfjs 를 로드하지 않게
-  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  // pdfjs 가 불러올 때 그림 그리기용 부품(@napi-rs/canvas·DOMMatrix·Path2D)이 없다고 경고한다 — 글자 추출에는 쓰지 않으므로 그 경고만 걸러 낸다
+  const warn = console.warn
+  console.warn = (...a: unknown[]) => {
+    if (/@napi-rs\/canvas|Cannot polyfill `(DOMMatrix|Path2D)`/.test(String(a[0]))) return
+    warn(...a)
+  }
+  let getDocument: typeof import('pdfjs-dist/legacy/build/pdf.mjs')['getDocument']
+  try {
+    ;({ getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs'))
+  } finally {
+    console.warn = warn
+  }
   const doc = await getDocument({ data, useSystemFonts: true, disableFontFace: true }).promise
   const lines: PdfLine[] = []
   let n = 0

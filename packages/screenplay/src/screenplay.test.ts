@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { SeqId } from '@conti/domain'
 import { isSceneHeading, matchHeading, splitScenes, textToLines, seqIdFromSceneNumber } from './split'
 import { classifyLines } from './classify'
 
@@ -22,6 +23,9 @@ describe('scene headings', () => {
     expect(seqIdFromSceneNumber('41', 0)).toBe('S41')
     expect(seqIdFromSceneNumber('42-1', 0)).toBe('S42_1')
     expect(seqIdFromSceneNumber(null, 2)).toBe('S03')
+    // 만들어진 ID 는 저장 규칙(SeqId)을 통과해야 한다 — AWAKE 처럼 "4.2" 번호도 가져와진다
+    expect(seqIdFromSceneNumber('4.2', 0)).toBe('S04_02')
+    for (const n of ['41', '42-1', '4.2', '1.1', null]) expect(SeqId.safeParse(seqIdFromSceneNumber(n, 0)).success).toBe(true)
   })
 })
 

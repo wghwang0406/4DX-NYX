@@ -9,7 +9,7 @@ import { absPath, sha256, writeAtomic, type ProjectStore } from '@conti/core'
 import { PROJECT_DIRS, Version, assetFileName, shotFileName, type Shot, type VersionSource } from '@conti/domain'
 import { CliError, remoteState, type CliParams, type HiggsfieldCli } from './cli'
 import { downloadTo, imageDims, type FetchLike } from './download'
-import type { CodexImageRunner } from './codex-image'
+import { refusalHint, type CodexImageRunner } from './codex-image'
 import { UploadCache } from './uploads'
 import { backgroundFile, type JobPlan, type JobTarget, type SpendKind } from './plan'
 
@@ -309,7 +309,8 @@ export class JobService {
           const dep = j.dependsOn ? this.jobs.get(j.dependsOn) : undefined
           if (dep && !TERMINAL.has(dep.status)) continue
           if (dep && dep.status !== 'done') {
-            await this.set(j, 'failed', { error: `정본 작업 실패로 건너뜀 (${dep.error ?? dep.status})` })
+            // 같은 실패 이유를 장마다 되풀이하지 않는다 — 이유는 정본 작업에 한 번
+            await this.set(j, 'failed', { error: `정본(${depLabel(dep)})이 실패해 건너뜀` })
             continue
           }
           this.launch(j)
@@ -326,7 +327,8 @@ export class JobService {
     this.running.add(j.id)
     this.run(j)
       .catch(async (e) => {
-        const msg = e instanceof CliError ? `${e.message} [${e.kind}${e.code != null ? ` exit ${e.code}` : ''}]` : (e as Error).message
+        const raw = (e as Error).message
+        const msg = e instanceof CliError ? `${e.message} [${e.kind}${e.code != null ? ` exit ${e.code}` : ''}]${refusalHint(raw)}` : raw.includes('안전 정책에 걸렸') ? raw : `${raw}${refusalHint(raw)}`
         await this.set(j, 'failed', { error: msg })
       })
       .finally(() => {
@@ -568,6 +570,7 @@ export class JobService {
   }
 }
 
+const depLabel = (d: JobRecord) => (d.target.type === 'asset' ? `${d.target.tag} ${d.target.view}` : d.target.type === 'shot' ? `${d.target.seq} ${d.target.shotNo}` : `${d.target.seq} 배경`)
 const stageOf = (t: { stage?: 'conti' | 'image' | 'video' }): 'conti' | 'image' | 'video' => t.stage ?? 'conti'
 const isVideo = (j: JobRecord) => j.target.type === 'shot' && j.target.stage === 'video'
 

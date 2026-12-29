@@ -542,3 +542,14 @@ describe('fake-binary integration', () => {
     }
   })
 })
+
+describe('error wording', () => {
+  it('OAuth expiry is an auth error with a Korean next step', async () => {
+    const { classifyError, friendlyAgentError } = await import('./claude')
+    const raw = 'Failed to authenticate: OAuth session expired and could not be refreshed'
+    expect(classifyError(raw)).toBe('auth')
+    expect(friendlyAgentError('claude', raw)).toMatch(/Claude 로그인이 만료됐거나 풀렸습니다 — 설정 › 계정 › Claude Code/)
+    expect(friendlyAgentError('codex', 'You have hit your usage limit')).toMatch(/사용량 한도/)
+    expect(friendlyAgentError('claude', 'something else')).toBe('something else')
+  })
+})

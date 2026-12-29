@@ -6,7 +6,7 @@ description: |
   승인되면 assets_generate로 시트 생성을 요청한다(유료 → 승인 카드).
   Use when: "에셋 추출", "세계관 분석", "등장인물 뽑아줘", "소스 분석", "셋업", "conti-setup",
   "캐릭터 시트 만들어", "에셋 생성".
-allowed-tools: mcp__conti__review_ask, mcp__conti__review_list, mcp__conti__project_get, mcp__conti__project_update, mcp__conti__sequence_list, mcp__conti__scene_get, mcp__conti__assets_list, mcp__conti__assets_upsert, mcp__conti__assets_generate, mcp__conti__soulid_create, mcp__conti__spec_toc, mcp__conti__spec_get, mcp__conti__ui_focus
+allowed-tools: mcp__conti__review_ask, mcp__conti__review_list, mcp__conti__project_get, mcp__conti__project_update, mcp__conti__sequence_list, mcp__conti__scene_get, mcp__conti__source_context, mcp__conti__assets_list, mcp__conti__assets_upsert, mcp__conti__assets_generate, mcp__conti__soulid_create, mcp__conti__spec_toc, mcp__conti__spec_get, mcp__conti__ui_focus
 ---
 
 # conti-setup — 세계관·에셋 추출
@@ -40,6 +40,12 @@ spec_get {"spec":"acting","sections":["6-the-character-acting-master-profile","7
 
 시퀀스마다 `scene_get {"seq":"S41"}` (줄 단위 action/dialogue/paren). 큰 프로젝트면 대표 시퀀스 5~8개로 시대·배경·톤을 잡고, 나머지는 등장체·장소 이름만 훑는다.
 
+**씬 하나만 가져왔어도 시대·인물 나이는 원작 전체에서 찾는다.** 이 씬 등장인물 이름으로
+`source_context {"seq":"S03","names":["수아"]}` 를 먼저 부른다 — 원작의 모든 씬 헤딩과 연도·날짜·나이·시대어(조선·경성·총독…)가 나오는 줄을 준다.
+- 원작에 근거가 있으면 그대로 쓰고 **근거 줄을 보고에 적는다** (예: "시대 1926년 — 6씬 49줄 신문 게시판").
+- 근거가 없을 때만 임시값으로 두고 `review_ask` 로 묻는다. 이때 `current` 에 **"(원작에 없음 — 임시)"** 를 붙인다 — 사용자가 [이대로 OK] 를 누르기 전에 임시값임을 알 수 있게.
+- 이 씬에 보이는 의상·소품만으로 시대를 짐작해 확정하지 않는다.
+
 ```json
 project_update {"world":{"eraKo":"2020년대 현재","settingKo":"군산 외곽 항구도시, 겨울","toneKo":"건조한 범죄 드라마, 차가운 청회색"}}
 ```
@@ -70,6 +76,11 @@ project_update {"world":{"eraKo":"2020년대 현재","settingKo":"군산 외곽 
 
 - `anchorEn`: CINEDANCE 공식 한 문장 — `age + role/body type + current state + 시각 앵커 + 행동에 필요한 소품/신체 상태. 100% matches the reference.`
   예: `28yo lean female detective, shoulder-length black hair tied back in a low ponytail, worn navy field jacket, right hand bandaged. 100% matches the reference.`
+  - **외형만 쓴다** — 얼굴·체형·머리·의상·상처·몸과 옷의 상태(젖음·피·먼지). `current state` 는 몸·옷의 상태이지 **자세·동작이 아니다**.
+    누워 있음·떠 있음·눈 감음·팔 벌림·달림·표정 같은 장면 속 자세는 넣지 않는다 — 시트는 서 있는 전신·뒷모습·초상으로 그려지므로 자세가 들어가면 지시가 부딪히고, 자세는 컷(샷 묘사)이 정한다.
+  - 피부 광택·몸에 달라붙은 옷 같은 몸매 강조 표현은 쓰지 않는다. 속옷·잠옷류 의상은 원문대로 쓰되 옷 자체(재질·색·길이)만 담담히 적는다
+    (이미지 모델의 안전 정책이 이런 조합을 거부한다 — 특히 나이가 어리게 적힌 인물).
+  - 나이는 원작 근거(위 `source_context`)로 쓴다. 근거가 없으면 임시값 + `review_ask`.
 - `masterProfileEn`: Acting §6 규격. **150–220단어 영문 한 문단**, 블록 순서 고정(`Character acting as NAME.` → 체형·자세 → 심리 엔진 → Vocal profile → 틱+트리거 → Walking style → `However, when X, …` 크랙 절 필수 → 선택적 softening target). eye life 포함. **의상·카메라·색은 넣지 않는다.**
 - `voiceEn`: 1–2문장 따옴표. `"A 28-year-old Korean woman from a port city. Low dry alto; clipped, even pace; flattens further under pressure."` 씬마다 바꾸지 않는다.
 - 동물·크리처도 마스터 프로필을 쓰되 종 특성으로 치환한다(Voice는 대사가 있을 때만).

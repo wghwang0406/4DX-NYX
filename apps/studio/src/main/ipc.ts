@@ -4,7 +4,7 @@ import { readFile, copyFile, mkdir, readdir, stat, writeFile } from 'node:fs/pro
 import { randomUUID } from 'node:crypto'
 import { ProjectStore, MdWatcher, readText, writeAtomic, sha256 } from '@conti/core'
 import { splitScenes, textToLines, seqIdFromSceneNumber, extractPdfLines, type SourceLine } from '@conti/screenplay'
-import { KO_PAIRS, VideoModel, VideoPlan, costParams, safeName, videoParams, videoUnits, sentUnits, withKoSync, type KoPairEn } from '@conti/domain'
+import { KO_PAIRS, SEQ_ID_RE, VideoModel, VideoPlan, costParams, safeName, videoParams, videoUnits, sentUnits, withKoSync, type KoPairEn } from '@conti/domain'
 import type { KoToEnItem } from '@conti/genengine'
 import type { AssetPatch, ImportPick, ImportPreview, ImportSourceInfo, StoreChange } from '../shared/ipc'
 import { toolStatuses } from './diag'
@@ -42,7 +42,12 @@ async function pushRecent(root: string, title: string, code: string) {
   await writeAtomic(recentPath(), JSON.stringify(list.slice(0, 10), null, 2))
 }
 
-export function registerIpc(getWindow: () => BrowserWindow | null) {
+export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
+  // 창을 닫은 뒤에 끝난 작업이 알림·이벤트를 보내면 "Object has been destroyed" 로 터진다 — 닫힌 창은 없는 것으로
+  const getWindow = () => {
+    const w = getWindowRaw()
+    return w && !w.isDestroyed() && !w.webContents.isDestroyed() ? w : null
+  }
   const broadcast = (change: StoreChange) => getWindow()?.webContents.send('store:change', change)
   // 앱 전체 — 알림 센터 · 계정 크레딧 (프로젝트가 바뀌어도 하나)
   const notify = new Notifier(getWindow)
@@ -426,6 +431,11 @@ export function registerIpc(getWindow: () => BrowserWindow | null) {
     const imp = pendingImports.get(sourceId)
     if (!imp) throw new Error('가져오기 세션이 만료됐습니다. 다시 가져와 주세요.')
     const scenes = splitScenes(imp.lines)
+    // 만들기 전에 전부 검사 — 중간에 하나가 틀려 몇 개만 만들어지는 일이 없게
+    const bad = picks.filter((p) => !SEQ_ID_RE.test(p.seq)).map((p) => p.seq || '(빈칸)')
+    if (bad.length) throw new Error(`씬 번호 형식이 틀렸습니다: ${bad.join(', ')} — S03 처럼 S 뒤에 숫자 두 자리 이상, 하위 씬은 S04_02 처럼 밑줄`)
+    const dup = picks.map((p) => p.seq).filter((x, i, a) => a.indexOf(x) !== i)
+    if (dup.length) throw new Error(`같은 씬 번호가 두 번 있습니다: ${[...new Set(dup)].join(', ')}`)
     const out = []
     for (const pick of picks) {
       const sc = scenes[pick.index]

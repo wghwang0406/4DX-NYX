@@ -449,7 +449,7 @@ describe('JobService (fake CLI, zero credits)', () => {
     expect(w.jobs[0].status).toBe('failed')
     expect(w.jobs[0].error).toMatch(/server exit 4/)
     expect(w.jobs[1].status).toBe('failed')
-    expect(w.jobs[1].error).toMatch(/정본 작업 실패/)
+    expect(w.jobs[1].error).toMatch(/정본\(@.+\)이 실패해 건너뜀/)
     const log = await readFile(join(a.fakeDir, 'calls.log'), 'utf8')
     expect(log.split('\n').filter((l) => l.startsWith('generate create'))).toHaveLength(1) // 재시도 없음
     const b = await setup('jobs-fail2', { FAKE_HF_FAIL: 'status' })
@@ -864,6 +864,14 @@ describe('GPT (Codex) engine', () => {
     const pilot = await planRequest({ store, models }, 'conti_generate', { seq: 'S41', shots: ['0010', '0020'], style: 'sketch' }, 'pilot')
     expect(pilot.plans[0].engine).toBe('codex')
     expect(pilot.rest?.args.engine).toBe('codex')
+  })
+
+  it('safety refusals get a fix-it hint, other errors do not', async () => {
+    const { refusalHint } = await import('./codex-image')
+    expect(refusalHint('이미지 생성 요청이 안전 시스템에서 거부되어 이미지를 출력하지 못했습니다.')).toMatch(/안전 정책에 걸렸습니다/)
+    expect(refusalHint('Your request was rejected by the safety system')).toMatch(/외형 칸/)
+    expect(refusalHint('Invalid values: quality=ultra (allowed: low,medium)')).toBe('')
+    expect(refusalHint(undefined)).toBe('')
   })
 
   it('instruction carries aspect, refs and the verbatim prompt; errors classify', () => {

@@ -82,6 +82,12 @@ function enrichedPath(base: NodeJS.ProcessEnv): string {
 }
 
 /** 오류 메시지 → 종류 (Codex 메시지는 영어) */
+/** 안전 정책 거부로 보이면 무엇을 고치면 되는지 한 줄 (Codex·Higgsfield 공통) — 아니면 빈 문자열 */
+export function refusalHint(msg: string | undefined): string {
+  if (!msg || !/안전|정책|거부|거절|safety|policy|moderation|content filter|nsfw|not allowed/i.test(msg)) return ''
+  return ' · 안전 정책에 걸렸습니다: 노출·젖은 속옷 같은 의상, 어려 보이는 나이, 누운 자세 같은 묘사를 빼고 생김새·의상만 남긴 뒤 다시 하세요 (에셋이면 Assets 카드의 외형 칸, 컷이면 묘사)'
+}
+
 export function classifyCodexError(msg: string): CodexImageErrorKind {
   if (/401|unauthori|not logged in|login|missing bearer/i.test(msg)) return 'auth'
   if (/usage limit|rate limit|429|quota|too many requests/i.test(msg)) return 'usage_limit'
@@ -202,7 +208,7 @@ export class RealCodexImage implements CodexImageRunner {
             const kind = classifyCodexError(msg)
             return finish(() => reject(new CodexImageError(`${KOREAN[kind]} — ${msg.slice(0, 200)}`, kind, threadId || undefined)))
           }
-          finish(() => reject(new CodexImageError(`${KOREAN.no_image}${lastText ? ` — "${lastText.slice(0, 160)}"` : ''}`, 'no_image', threadId || undefined)))
+          finish(() => reject(new CodexImageError(`${KOREAN.no_image}${lastText ? ` — "${lastText.slice(0, 160)}"` : ''}${refusalHint(lastText)}`, 'no_image', threadId || undefined)))
         })()
       })
       child.stdin?.end(codexImageInstruction(r), 'utf8')

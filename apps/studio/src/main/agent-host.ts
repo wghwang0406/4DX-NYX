@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { mkdir, readFile, appendFile, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { createContiMcp, type JobView as McpJobView, type SpendKind, type SpendRequest } from '@conti/mcp'
-import { adapters, pickAvailable, runStructured, type AgentEvent, type AgentKind, type AgentSession } from '@conti/agents'
+import { adapters, friendlyAgentError, pickAvailable, runStructured, type AgentEvent, type AgentKind, type AgentSession } from '@conti/agents'
 import { ProjectStore, writeAtomic, exists, readText } from '@conti/core'
 import { KO_PAIRS, VIDEO_SLOT_SECTIONS, assetJobCount, costParams, flowTextKo, innerCutsOf, type VideoPlan, type VideoSlotSection, koState, unitBeats, videoSlotsKey, videoUnits, withKoSync, type KoPairEn } from '@conti/domain'
 import { EN_TO_KO_SCHEMA, KO_TO_EN_SCHEMA, MERGE_KO_EN_SCHEMA, enToKoPrompt, koToEnPrompt, mergeKoEnPrompt, promptInput, type EnToKoItem, type KoToEnItem, type MergeItem, JobService, ModelTable, RealCodexImage, RealHiggsfieldCli, analyzeConti, driftCheck, engineFor, expandNeighbors, planRequest, type JobEvent, type JobRecord, type RunAi } from '@conti/genengine'
@@ -146,8 +146,16 @@ export class AgentHost {
     const kind = await pickAvailable('claude')
     if (!kind) throw new Error('로그인된 AI(Claude 또는 Codex)가 없어 콘티를 분석할 수 없습니다 — 설정 › 계정')
     return (async (req: { prompt: string; images: string[]; schema: Record<string, unknown> }) => {
-      const r = await runStructured({ kind, cwd: this.store.root, prompt: req.prompt, images: req.images, schema: req.schema, timeoutMs: 240_000 })
-      return { data: r.data }
+      try {
+        const r = await runStructured({ kind, cwd: this.store.root, prompt: req.prompt, images: req.images, schema: req.schema, timeoutMs: 240_000 })
+        return { data: r.data }
+      } catch (e) {
+        // 로그인 만료·한도는 할 일로 바꿔서 (화면·알림에 그대로 뜬다)
+        const msg = (e as Error).message
+        const nice = friendlyAgentError(kind, msg)
+        if (nice === msg) throw e
+        throw new Error(nice)
+      }
     }) as unknown as RunAi
   }
 
@@ -762,8 +770,11 @@ export class AgentHost {
       case 'error':
         // 채팅이 조용히 끊기는 경우를 나중에 알 수 있게 로그에도 남긴다 (진단 내보내기에 포함)
         log('warn', `agent ${live.info.agent} thread ${threadId} error [${e.kind}]: ${e.message}`)
-        this.emit({ t: 'error', threadId, kind: e.kind, message: e.message })
-        this.taskDone(threadId, e.message)
+        {
+          const msg = friendlyAgentError(live.info.agent, e.message, e.kind === 'other' || e.kind === 'crash' ? undefined : e.kind)
+          this.emit({ t: 'error', threadId, kind: e.kind, message: msg })
+          this.taskDone(threadId, msg)
+        }
         break
       case 'exit':
         log('info', `agent ${live.info.agent} thread ${threadId} exited (code ${e.code ?? 'null'})`)
