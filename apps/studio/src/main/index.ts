@@ -333,6 +333,20 @@ function createWindow(): BrowserWindow {
           await js(`[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'S41')?.click()`)
           await until(`!!document.querySelector('[data-shot-row="0040"]')`, 6000)
           r.nav = await js(`[...document.querySelectorAll('nav button')].map(b => b.title).filter(Boolean)`)
+          // P2: 같은 처리기를 원격(웹) 사용자로 — 기록에 이름, PC 전용 기능은 막힘
+          {
+            const { dispatch } = await import('./rpc')
+            const remote = { userId: 'u-kim', userName: '김작업', role: 'worker' as const, local: false }
+            const seqs = (await dispatch(remote, 'sequence:list', [])) as unknown[]
+            const blocked = await dispatch(remote, 'project:openPath', ['/tmp']).then(() => 'allowed', (e: { status?: number }) => e.status)
+            const missing = await dispatch(remote, 'no:such', []).then(() => 'ok', (e: { status?: number }) => e.status)
+            const lib = JSON.parse(await readFile(join(ipcHandle!.currentRoot()!, '.conti/assets.json'), 'utf8')).assets as Array<{ id: string; nameKo: string }>
+            await dispatch(remote, 'assets:update', ['EP01', lib[0].id, { nameKo: lib[0].nameKo + ' (원격)' }])
+            const hist = (await readFile(join(ipcHandle!.currentRoot()!, '.conti/asset-history.ndjson'), 'utf8')).trim().split('\n')
+            const last = JSON.parse(hist[hist.length - 1])
+            r.rpc = { seqs: seqs.length, blocked, missing, by: [last.userId, last.userName] }
+            await dispatch(remote, 'assets:update', ['EP01', lib[0].id, { nameKo: lib[0].nameKo }])
+          }
           r.tabs = await js(`[...document.querySelectorAll('[data-picture-tab]')].map(b => b.textContent + (b.className.includes('bg-accent') ? '*' : ''))`)
           r.imageRows = (await rows()).length
           r.imageMake = await js(`document.querySelector('[data-testid=make-by-kind]')?.textContent`)

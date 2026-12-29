@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
+import { OWNER, currentCaller, handle } from './rpc'
 import { join, basename } from 'node:path'
 import { readFile, copyFile, mkdir, readdir, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -52,10 +53,10 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
   // 앱 전체 — 알림 센터 · 계정 크레딧 (프로젝트가 바뀌어도 하나)
   const notify = new Notifier(getWindow)
   const credits = new CreditsService(getWindow, () => new RealHiggsfieldCli({ bin: process.env.CONTI_HIGGSFIELD_BIN || undefined }))
-  ipcMain.handle('notify:list', () => notify.list())
-  ipcMain.handle('notify:markRead', (_e, ids?: string[]) => notify.markRead(ids))
-  ipcMain.handle('notify:clear', () => notify.clear())
-  ipcMain.handle('credits:get', (_e, force?: boolean) => credits.get(force))
+  handle('notify:list', () => notify.list())
+  handle('notify:markRead', (_e, ids?: string[]) => notify.markRead(ids))
+  handle('notify:clear', () => notify.clear())
+  handle('credits:get', (_e, force?: boolean) => credits.get(force))
   setTimeout(() => void credits.get(), 3000)
   setInterval(() => void credits.get(true), 5 * 60_000).unref()
 
@@ -64,6 +65,11 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     await watcher?.stop()
     await host?.stop().catch(() => {})
     store = s
+    // 팀 서버: 히스토리에 부른 사람 이름 (혼자 쓰는 창 = OWNER 는 비워 둔다 — 지금과 같다)
+    s.setActor(() => {
+      const c = currentCaller()
+      return c.userId === OWNER.userId ? {} : { userId: c.userId, userName: c.userName }
+    })
     const unsubStore = s.onChange((e) =>
       broadcast(e.type === 'project' ? { type: 'project' } : e.type === 'assets' ? { type: 'assets', ep: e.ep } : e.type === 'review' ? { type: 'review' } : { type: 'sequence', seq: e.sequence.seq }),
     )
@@ -144,18 +150,18 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     return store
   }
 
-  ipcMain.handle('project:openDialog', () => openViaDialog())
-  ipcMain.handle('project:close', () => detach())
+  handle('project:openDialog', () => openViaDialog())
+  handle('project:close', () => detach())
   /** 전환 전에: 진행 중 생성 작업 수 (닫아도 유실되진 않지만 알려 준다) */
-  ipcMain.handle('project:busy', () => ({ jobs: host?.jobs().filter((j) => !['done', 'failed', 'cancelled', 'unknown'].includes(j.status)).length ?? 0 }))
-  ipcMain.handle('project:forgetRecent', async (_e, root: string) => {
+  handle('project:busy', () => ({ jobs: host?.jobs().filter((j) => !['done', 'failed', 'cancelled', 'unknown'].includes(j.status)).length ?? 0 }))
+  handle('project:forgetRecent', async (_e, root: string) => {
     const list = (await loadRecent()).filter((r) => r.root !== root)
     await writeAtomic(recentPath(), JSON.stringify(list, null, 2))
     void refreshMenu()
     return list
   })
 
-  ipcMain.handle('project:createDialog', async (_e, init: { code: string; title: string }) => {
+  handle('project:createDialog', async (_e, init: { code: string; title: string }) => {
     const win = getWindow()
     const r = await dialog.showOpenDialog(win!, {
       title: '새 프로젝트를 만들 상위 폴더 선택',
@@ -168,10 +174,10 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     return attach(s, root)
   })
 
-  ipcMain.handle('project:openPath', async (_e, root: string) => attach(await ProjectStore.open(root), root))
-  ipcMain.handle('project:current', async () => (store ? { root: store.root, project: store.getProject() } : null))
+  handle('project:openPath', async (_e, root: string) => attach(await ProjectStore.open(root), root))
+  handle('project:current', async () => (store ? { root: store.root, project: store.getProject() } : null))
   // 프로젝트 기본값 일부만 (이미지 엔진·콘티 그림체) — 다른 필드는 MCP project_update 로
-  ipcMain.handle('project:setDefaults', async (_e, patch: { imageEngine?: 'higgsfield' | 'codex'; contiStyle?: 'sketch' | 'cinematic'; videoModel?: string | null; imageModel?: string | null }) => {
+  handle('project:setDefaults', async (_e, patch: { imageEngine?: 'higgsfield' | 'codex'; contiStyle?: 'sketch' | 'cinematic'; videoModel?: string | null; imageModel?: string | null }) => {
     const s = requireStore()
     const cur = s.getProject().defaults
     const next = { ...cur }
@@ -185,7 +191,7 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
   })
   // 앞단 포맷·룩 — 화면비(defaults.aspect)·해상도·콘티/룩·스타일. 룩 모드면 콘티 그림체도 cinematic 으로 맞춘다.
   // 직접 입력 스타일(한국어)은 AI 가 생성용 영문 한 문장으로 옮긴다 (텍스트만)
-  ipcMain.handle('project:setLook', async (_e, patch: LookPatch) => {
+  handle('project:setLook', async (_e, patch: LookPatch) => {
     const s = requireStore()
     const cur = s.getProject()
     const look = { ...cur.look }
@@ -202,15 +208,15 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     if (patch.aspect && /^\d+:\d+$/.test(patch.aspect)) defaults.aspect = patch.aspect
     return s.updateProject({ look, defaults })
   })
-  ipcMain.handle('project:recent', () => loadRecent())
+  handle('project:recent', () => loadRecent())
 
-  ipcMain.handle('sequence:list', () => requireStore().listSequences())
-  ipcMain.handle('sequence:get', (_e, seq: string) => requireStore().getSequence(seq) ?? null)
-  ipcMain.handle('sequence:updateShot', (_e, seq: string, shotId: string, patch) => requireStore().updateShot(seq, shotId, patch))
+  handle('sequence:list', () => requireStore().listSequences())
+  handle('sequence:get', (_e, seq: string) => requireStore().getSequence(seq) ?? null)
+  handle('sequence:updateShot', (_e, seq: string, shotId: string, patch) => requireStore().updateShot(seq, shotId, patch))
   // 샷 표 펼친 칸에서 고치기 — 한글(묘사·샷·인물·장소·소품) 기준. 영문 슬롯은 맞춰 준다:
   // 사이즈·앵글·인물·소품을 바꾸면 그 영문 덮어쓰기 슬롯을 지우고(표 값이 그대로 들어가게), 묘사를 바꾸면 AI 가 Action 영문을 다시 쓴다.
   // 그림에 영향 주는 칸이 바뀌었고 이미 콘티·이미지가 있으면 재생성 필요(stale).
-  ipcMain.handle('sequence:editShot', async (_e, seq: string, shotId: string, patch: ShotEditPatch) => {
+  handle('sequence:editShot', async (_e, seq: string, shotId: string, patch: ShotEditPatch) => {
     const s = requireStore()
     const shot = s.getSequence(seq)?.shots.find((x) => x.id === shotId)
     if (!shot) throw new Error('샷이 없습니다')
@@ -261,15 +267,15 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     await s.updateShot(seq, shotId, { ...next, promptSlots: slots, stages } as never)
     return { stale, actionEn, warn }
   })
-  ipcMain.handle('sequence:promptPreview', (_e, seq: string, shotNo: string) => requireHost().promptPreview(seq, shotNo))
-  ipcMain.handle('sequence:promptToKo', (_e, en: string) => requireHost().promptToKo(en))
-  ipcMain.handle('sequence:videoSlots', async (_e, seq: string, anchorNo: string) => {
+  handle('sequence:promptPreview', (_e, seq: string, shotNo: string) => requireHost().promptPreview(seq, shotNo))
+  handle('sequence:promptToKo', (_e, en: string) => requireHost().promptToKo(en))
+  handle('sequence:videoSlots', async (_e, seq: string, anchorNo: string) => {
     const err = await requireHost().fillVideoSlots(seq, [anchorNo])
     if (err) throw new Error(`영문으로 옮기지 못했습니다 — ${err}`)
   })
-  ipcMain.handle('sequence:videoSlotEdit', (_e, seq: string, anchorNo: string, section: string, lang: 'ko' | 'en', text: string) => requireHost().videoSlotEdit(seq, anchorNo, section as never, lang, text))
-  ipcMain.handle('sequence:videoPromptPreview', (_e, seq: string, anchorNo: string) => requireHost().videoPromptPreview(seq, anchorNo))
-  ipcMain.handle('sequence:setVideoPlan', async (_e, seq: string, shotId: string, patch: Record<string, unknown>) => {
+  handle('sequence:videoSlotEdit', (_e, seq: string, anchorNo: string, section: string, lang: 'ko' | 'en', text: string) => requireHost().videoSlotEdit(seq, anchorNo, section as never, lang, text))
+  handle('sequence:videoPromptPreview', (_e, seq: string, anchorNo: string) => requireHost().videoPromptPreview(seq, anchorNo))
+  handle('sequence:setVideoPlan', async (_e, seq: string, shotId: string, patch: Record<string, unknown>) => {
     const s = requireStore()
     const shot = s.getSequence(seq)?.shots.find((x) => x.id === shotId)
     if (!shot) throw new Error('샷이 없습니다')
@@ -281,7 +287,7 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     await s.updateShot(seq, shotId, { videoPlan: VideoPlan.parse(next) })
   })
   // 영상 단위별 예상 크레딧 — 모델·길이·화면비만으로 묻는다 (이미지 없이, 크레딧 0)
-  ipcMain.handle('sequence:videoEstimate', async (_e, seq: string) => {
+  handle('sequence:videoEstimate', async (_e, seq: string) => {
     const s = requireStore()
     const sq = s.getSequence(seq)
     if (!sq) throw new Error('시퀀스가 없습니다')
@@ -302,18 +308,18 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     const total = Math.round(out.reduce((n, x) => n + (x.credits ?? 0), 0) * 100) / 100
     return { units: out, total, balance: (await credits.get()).credits }
   })
-  ipcMain.handle('sequence:group', async (_e, seq: string, shotIds: string[], opts) => void (await requireStore().groupShots(seq, shotIds, opts ?? {})))
-  ipcMain.handle('sequence:updateGroup', (_e, seq: string, groupId: string, patch) => requireStore().updateGroup(seq, groupId, patch))
-  ipcMain.handle('sequence:ungroup', (_e, seq: string, groupId: string) => requireStore().ungroup(seq, groupId))
-  ipcMain.handle('sequence:setToVideo', async (_e, seq: string, shotIds: string[], on: boolean) => {
+  handle('sequence:group', async (_e, seq: string, shotIds: string[], opts) => void (await requireStore().groupShots(seq, shotIds, opts ?? {})))
+  handle('sequence:updateGroup', (_e, seq: string, groupId: string, patch) => requireStore().updateGroup(seq, groupId, patch))
+  handle('sequence:ungroup', (_e, seq: string, groupId: string) => requireStore().ungroup(seq, groupId))
+  handle('sequence:setToVideo', async (_e, seq: string, shotIds: string[], on: boolean) => {
     const s = requireStore()
     const q = s.getSequence(seq)
     if (!q) throw new Error('시퀀스가 없습니다')
     const ids = new Set(shotIds)
     await s.upsertSequence({ ...q, shots: q.shots.map((x) => (ids.has(x.id) ? { ...x, toVideo: on ? true : undefined } : x)) })
   })
-  ipcMain.handle('sequence:promoteLook', (_e, seq: string, shotNos: string[] | 'all', force?: boolean) => requireStore().promoteLookToImage(seq, shotNos, force))
-  ipcMain.handle('sequence:setCurrentVersion', (_e, seq: string, shotId: string, versionId: string, stage: 'conti' | 'image' | 'video' = 'conti') => {
+  handle('sequence:promoteLook', (_e, seq: string, shotNos: string[] | 'all', force?: boolean) => requireStore().promoteLookToImage(seq, shotNos, force))
+  handle('sequence:setCurrentVersion', (_e, seq: string, shotId: string, versionId: string, stage: 'conti' | 'image' | 'video' = 'conti') => {
     const s = requireStore()
     const q = s.getSequence(seq)
     const shot = q?.shots.find((x) => x.id === shotId)
@@ -324,9 +330,9 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     return s.mutateShot(seq, shotId, (cur) => ({ stages: { ...cur.stages, [st]: { ...cur.stages[st], currentVersionId: versionId, status: 'review', updatedAt: Date.now() } } }))
   })
   // 승인 = 잠금 (그림이 있는 컷만). approved=false 면 풀기. 바뀐 컷 번호
-  ipcMain.handle('sequence:setApproval', (_e, seq: string, shotIds: string[], stage: 'conti' | 'image' | 'video', approved: boolean) => requireStore().setStageApproval(seq, shotIds, stage, approved))
+  handle('sequence:setApproval', (_e, seq: string, shotIds: string[], stage: 'conti' | 'image' | 'video', approved: boolean) => requireStore().setStageApproval(seq, shotIds, stage, approved))
 
-  ipcMain.handle('screenplay:importDialog', async (): Promise<ImportPreview | null> => {
+  handle('screenplay:importDialog', async (): Promise<ImportPreview | null> => {
     const s = requireStore()
     // E2E: 파일 대화상자 대신 지정한 파일 (CONTI_E2E_IMPORT)
     if (process.env.CONTI_E2E_IMPORT) return importFile(s, process.env.CONTI_E2E_IMPORT)
@@ -404,7 +410,7 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
   }
 
   // 가져온 시나리오 목록 — 표를 닫아도 다시 펼칠 수 있게
-  ipcMain.handle('screenplay:sources', async (): Promise<ImportSourceInfo[]> => {
+  handle('screenplay:sources', async (): Promise<ImportSourceInfo[]> => {
     const s = requireStore()
     let names: string[] = []
     try {
@@ -422,14 +428,14 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     return out.sort((a, b) => b.importedAt - a.importedAt)
   })
 
-  ipcMain.handle('screenplay:open', async (_e, rel: string): Promise<ImportPreview> => {
+  handle('screenplay:open', async (_e, rel: string): Promise<ImportPreview> => {
     const s = requireStore()
     if (!/^sources\/[^/\\]+$/.test(rel) || rel.includes('..')) throw new Error('잘못된 경로')
     const { lines } = await readScreenplayLines(join(s.root, rel))
     return previewOf(s, rel, displayName(rel), lines)
   })
 
-  ipcMain.handle('screenplay:commit', async (_e, sourceId: string, picks: ImportPick[]) => {
+  handle('screenplay:commit', async (_e, sourceId: string, picks: ImportPick[]) => {
     const s = requireStore()
     const imp = pendingImports.get(sourceId)
     if (!imp) throw new Error('가져오기 세션이 만료됐습니다. 다시 가져와 주세요.')
@@ -465,17 +471,17 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     return out
   })
 
-  ipcMain.handle('md:pending', () => watcher?.list().map(({ rel, kind, seq, summary }) => ({ rel, kind, seq, summary })) ?? [])
-  ipcMain.handle('md:accept', (_e, rel: string) => watcher?.accept(rel))
-  ipcMain.handle('md:discard', (_e, rel: string) => watcher?.discard(rel))
+  handle('md:pending', () => watcher?.list().map(({ rel, kind, seq, summary }) => ({ rel, kind, seq, summary })) ?? [])
+  handle('md:accept', (_e, rel: string) => watcher?.accept(rel))
+  handle('md:discard', (_e, rel: string) => watcher?.discard(rel))
 
-  ipcMain.handle('diag:tools', () => toolStatuses())
+  handle('diag:tools', () => toolStatuses())
 
   // 영상 콘티 가져오기
   const video = new VideoService(() => store, getWindow)
-  ipcMain.handle('video:pick', (_e, kind) => video.pick(kind))
-  ipcMain.handle('video:suggest', () => video.suggest())
-  ipcMain.handle('video:import', async (_e, o) => {
+  handle('video:pick', (_e, kind) => video.pick(kind))
+  handle('video:suggest', () => video.suggest())
+  handle('video:import', async (_e, o) => {
     try {
       const r = await video.import(o)
       const lines = [`샷 ${r.shots}개 · 패널 ${r.panels}개 · 확인 필요 ${r.review}개`, ...(r.ai?.error ? [`AI 분석 실패: ${r.ai.error}`] : []), ...r.warnings.slice(0, 3)]
@@ -490,9 +496,9 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
   // 레이아웃 — 템플릿·미리보기·출력
   const layout = new LayoutService(() => store, getWindow)
   layout.watchTemplates()
-  ipcMain.handle('layout:templates', () => layout.list())
-  ipcMain.handle('layout:render', (_e, seq: string | null, opts) => layout.render(seq, opts))
-  ipcMain.handle('layout:export', async (_e, seq: string, kind: ExportKind, opts) => {
+  handle('layout:templates', () => layout.list())
+  handle('layout:render', (_e, seq: string | null, opts) => layout.render(seq, opts))
+  handle('layout:export', async (_e, seq: string, kind: ExportKind, opts) => {
     const what = kind === 'pdf' ? '시트 PDF' : kind === 'png' ? '시트 PNG' : '애니매틱 영상'
     try {
       const r = await layout.export(seq, kind, opts)
@@ -503,23 +509,23 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
       throw e
     }
   })
-  ipcMain.handle('layout:history', (_e, seq: string) => layout.history(seq))
-  ipcMain.handle('layout:reveal', (_e, rel: string) => layout.reveal(rel))
-  ipcMain.handle('layout:setTemplate', (_e, id: string) => layout.setProjectTemplate(id))
-  ipcMain.handle('layout:duplicate', (_e, id: string, name?: string) => layout.duplicate(id, name))
-  ipcMain.handle('layout:openFolder', (_e, id: string) => layout.openFolder(id))
+  handle('layout:history', (_e, seq: string) => layout.history(seq))
+  handle('layout:reveal', (_e, rel: string) => layout.reveal(rel))
+  handle('layout:setTemplate', (_e, id: string) => layout.setProjectTemplate(id))
+  handle('layout:duplicate', (_e, id: string, name?: string) => layout.duplicate(id, name))
+  handle('layout:openFolder', (_e, id: string) => layout.openFolder(id))
   // 앱 — 첫 실행 안내·새 버전·진단 내보내기
   const appInfo = new AppInfo(getWindow, () => store)
-  ipcMain.handle('app:version', () => app.getVersion())
-  ipcMain.handle('app:settings', () => appInfo.settings())
-  ipcMain.handle('app:setSettings', (_e, patch) => appInfo.setSettings(patch))
-  ipcMain.handle('app:checkUpdate', () => appInfo.checkUpdate())
-  ipcMain.handle('app:openDownload', (_e, url: string) => appInfo.openDownload(url))
-  ipcMain.handle('app:exportDiagnostics', () => appInfo.exportDiagnostics())
+  handle('app:version', () => app.getVersion())
+  handle('app:settings', () => appInfo.settings())
+  handle('app:setSettings', (_e, patch) => appInfo.setSettings(patch))
+  handle('app:checkUpdate', () => appInfo.checkUpdate())
+  handle('app:openDownload', (_e, url: string) => appInfo.openDownload(url))
+  handle('app:exportDiagnostics', () => appInfo.exportDiagnostics())
   setTimeout(() => void appInfo.checkUpdate(), 8000) // 켜고 조금 뒤 한 번, 이후 6시간마다
   setInterval(() => void appInfo.checkUpdate(), 6 * 3600_000).unref()
 
-  ipcMain.handle('sequence:setAnnotations', (_e, seq: string, shotId: string, panelIndex: number, annotations) => {
+  handle('sequence:setAnnotations', (_e, seq: string, shotId: string, panelIndex: number, annotations) => {
     const s = requireStore()
     const shot = s.getSequence(seq)?.shots.find((x) => x.id === shotId)
     if (!shot) throw new Error('샷이 없습니다')
@@ -531,16 +537,16 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
 
   // 계정 — 프로젝트가 없어도 쓴다 (시작 화면에서도 설정 가능)
   const auth = new AuthManager(getWindow)
-  ipcMain.handle('auth:status', () => auth.status())
-  ipcMain.handle('auth:login', (_e, tool: AuthTool, opts?: LoginOptions) => auth.login(tool, opts))
-  ipcMain.handle('auth:pasteCode', (_e, tool: AuthTool, code: string) => auth.pasteCode(tool, code))
-  ipcMain.handle('auth:cancel', (_e, tool: AuthTool) => auth.cancel(tool))
-  ipcMain.handle('auth:logout', (_e, tool: AuthTool) => auth.logout(tool))
-  ipcMain.handle('auth:openUrl', (_e, url: string) => auth.openUrl(url))
+  handle('auth:status', () => auth.status())
+  handle('auth:login', (_e, tool: AuthTool, opts?: LoginOptions) => auth.login(tool, opts))
+  handle('auth:pasteCode', (_e, tool: AuthTool, code: string) => auth.pasteCode(tool, code))
+  handle('auth:cancel', (_e, tool: AuthTool) => auth.cancel(tool))
+  handle('auth:logout', (_e, tool: AuthTool) => auth.logout(tool))
+  handle('auth:openUrl', (_e, url: string) => auth.openUrl(url))
 
   // Api.assets.list 는 Asset[] 을 약속한다 — EpisodeAssets 통째로 보내면 렌더러의 .filter 가 터져 항상 "없음"이 됐다
-  ipcMain.handle('assets:list', async (_e, ep: string) => (await requireStore().listAssets(ep)).assets)
-  ipcMain.handle('assets:update', async (_e, ep: string, id: string, patch: AssetPatch) => {
+  handle('assets:list', async (_e, ep: string) => (await requireStore().listAssets(ep)).assets)
+  handle('assets:update', async (_e, ep: string, id: string, patch: AssetPatch) => {
     // 카드가 고칠 수 있는 칸만 통과 — tag·kind·views 는 여기서 못 바꾼다
     const keys = ['nameKo', 'descriptionKo', 'anchorEn', 'cameraAnchorEn', 'masterProfileEn', 'voiceEn', 'cameraAnchorKo', 'masterProfileKo', 'voiceKo'] as const
     const clean: Record<string, unknown> = Object.fromEntries(keys.filter((k) => typeof patch?.[k] === 'string').map((k) => [k, patch[k]!.trim()]))
@@ -569,9 +575,9 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     if (!host) throw new Error('열린 프로젝트가 없습니다')
     return host
   }
-  ipcMain.handle('agent:availability', () => requireHost().availability())
-  ipcMain.handle('assets:koToEn', (_e, ep: string, id: string, items: KoToEnItem[]) => requireHost().koToEn(ep, id, items))
-  ipcMain.handle('assets:reconcileKo', async (_e, ep: string, ids: string[], force?: KoPairEn[]) => {
+  handle('agent:availability', () => requireHost().availability())
+  handle('assets:koToEn', (_e, ep: string, id: string, items: KoToEnItem[]) => requireHost().koToEn(ep, id, items))
+  handle('assets:reconcileKo', async (_e, ep: string, ids: string[], force?: KoPairEn[]) => {
     try {
       return await requireHost().reconcileKo(ep, ids, force)
     } catch (e) {
@@ -579,8 +585,8 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
       throw e
     }
   })
-  ipcMain.handle('assets:history', (_e, ep: string, id: string) => requireStore().assetHistory(ep, id))
-  ipcMain.handle('assets:editImage', async (_e, ep: string, id: string, view: string, versionId: string | undefined, textKo: string) => {
+  handle('assets:history', (_e, ep: string, id: string) => requireStore().assetHistory(ep, id))
+  handle('assets:editImage', async (_e, ep: string, id: string, view: string, versionId: string | undefined, textKo: string) => {
     if (!textKo.trim()) throw new Error('바꿀 내용을 써 주세요')
     const h = requireHost()
     const instructionEn = await h.editToEn(textKo)
@@ -588,38 +594,38 @@ export function registerIpc(getWindowRaw: () => BrowserWindow | null) {
     return { requestId: r.requestId, instructionEn }
   })
   // 확인 질문 — OK / 선택지(바로 적용) / 직접 답(AI 가 반영)
-  ipcMain.handle('review:list', () => requireStore().listReview())
-  ipcMain.handle('review:resolve', async (_e, id: string, choice: { ok: true } | { option: number } | { text: string }) => {
+  handle('review:list', () => requireStore().listReview())
+  handle('review:resolve', async (_e, id: string, choice: { ok: true } | { option: number } | { text: string }) => {
     const r = await requireStore().resolveReview(id, choice)
     if ('text' in choice) await requireHost().answerReview(r.item)
     return { staleShots: r.staleShots }
   })
-  ipcMain.handle('assets:restore', async (_e, ep: string, id: string, entryId: string) => ({ staleShots: (await requireStore().restoreAsset(ep, id, entryId)).staleShots }))
-  ipcMain.handle('assets:restoreImage', async (_e, ep: string, id: string, view: string, versionId: string) => ({
+  handle('assets:restore', async (_e, ep: string, id: string, entryId: string) => ({ staleShots: (await requireStore().restoreAsset(ep, id, entryId)).staleShots }))
+  handle('assets:restoreImage', async (_e, ep: string, id: string, view: string, versionId: string) => ({
     staleShots: (await requireStore().restoreAssetImage(ep, id, view, versionId)).staleShots,
   }))
-  ipcMain.handle('assets:link', async (_e, ep: string, id: string, seq: string) => void (await requireStore().linkAsset(ep, id, seq)))
-  ipcMain.handle('assets:unlink', async (_e, ep: string, id: string, seq: string) => void (await requireStore().unlinkAsset(ep, id, seq)))
-  ipcMain.handle('assets:copy', async (_e, ep: string, id: string, seq: string, init: { tag: string; nameKo: string; replaceInSeq?: boolean }) => {
+  handle('assets:link', async (_e, ep: string, id: string, seq: string) => void (await requireStore().linkAsset(ep, id, seq)))
+  handle('assets:unlink', async (_e, ep: string, id: string, seq: string) => void (await requireStore().unlinkAsset(ep, id, seq)))
+  handle('assets:copy', async (_e, ep: string, id: string, seq: string, init: { tag: string; nameKo: string; replaceInSeq?: boolean }) => {
     const r = await requireStore().copyAsset(ep, id, seq, init)
     return { id: r.asset.id, tag: r.asset.tag, retagged: r.retagged }
   })
-  ipcMain.handle('agent:threads', () => requireHost().listThreads())
-  ipcMain.handle('agent:history', (_e, id: string) => requireHost().history(id))
-  ipcMain.handle('agent:open', (_e, opts) => requireHost().open(opts))
-  ipcMain.handle('agent:send', (_e, id: string, text: string, ctx) => requireHost().send(id, text, ctx))
-  ipcMain.handle('agent:interrupt', (_e, id: string) => requireHost().interrupt(id))
-  ipcMain.handle('agent:close', (_e, id: string) => requireHost().close(id))
-  ipcMain.handle('agent:spendList', () => requireHost().spendList())
-  ipcMain.handle('agent:spendDecide', (_e, id: string, d, n, engine, model) => requireHost().spendDecide(id, d, n, engine, model))
-  ipcMain.handle('agent:spendPreview', (_e, id: string, n, engine, model) => requireHost().spendPreview(id, n, engine, model))
-  ipcMain.handle('agent:reanalyze', (_e, id: string) => requireHost().reanalyze(id))
-  ipcMain.handle('agent:requestSpend', (_e, kind, args) => requireHost().requestSpend(kind, args))
-  ipcMain.handle('agent:jobs', (_e, requestId) => requireHost().jobs(requestId))
-  ipcMain.handle('agent:jobResubmit', (_e, id: string) => requireHost().jobResubmit(id))
-  ipcMain.handle('agent:jobCancel', (_e, id: string) => requireHost().jobCancel(id))
-  ipcMain.handle('agent:spendCancel', (_e, id: string) => requireHost().spendCancel(id))
-  ipcMain.handle('agent:runTask', (_e, task, seq) => requireHost().runTask(task, seq))
+  handle('agent:threads', () => requireHost().listThreads())
+  handle('agent:history', (_e, id: string) => requireHost().history(id))
+  handle('agent:open', (_e, opts) => requireHost().open(opts))
+  handle('agent:send', (_e, id: string, text: string, ctx) => requireHost().send(id, text, ctx))
+  handle('agent:interrupt', (_e, id: string) => requireHost().interrupt(id))
+  handle('agent:close', (_e, id: string) => requireHost().close(id))
+  handle('agent:spendList', () => requireHost().spendList())
+  handle('agent:spendDecide', (_e, id: string, d, n, engine, model) => requireHost().spendDecide(id, d, n, engine, model))
+  handle('agent:spendPreview', (_e, id: string, n, engine, model) => requireHost().spendPreview(id, n, engine, model))
+  handle('agent:reanalyze', (_e, id: string) => requireHost().reanalyze(id))
+  handle('agent:requestSpend', (_e, kind, args) => requireHost().requestSpend(kind, args))
+  handle('agent:jobs', (_e, requestId) => requireHost().jobs(requestId))
+  handle('agent:jobResubmit', (_e, id: string) => requireHost().jobResubmit(id))
+  handle('agent:jobCancel', (_e, id: string) => requireHost().jobCancel(id))
+  handle('agent:spendCancel', (_e, id: string) => requireHost().spendCancel(id))
+  handle('agent:runTask', (_e, task, seq) => requireHost().runTask(task, seq))
 
   return {
     /** conti-file:// 프로토콜용 — 현재 프로젝트 루트 (없으면 null) */

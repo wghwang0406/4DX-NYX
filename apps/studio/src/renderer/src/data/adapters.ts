@@ -3,8 +3,9 @@ import type { Scene, Shot, DialogueLine, CameraBlock } from './sampleScene'
 
 const DEFAULT_SHOT_SEC = 2.5
 
-/** 프로젝트 상대경로 → 렌더러가 읽을 수 있는 URL (main 의 conti-file 프로토콜) */
+/** 프로젝트 상대경로 → 화면이 읽을 수 있는 URL — 설치형은 conti-file 프로토콜, 팀 서버 웹은 /files (window.conti 가 정한다) */
 export function fileUrl(rel: string): string {
+  if (typeof window !== 'undefined' && window.conti?.fileUrl) return window.conti.fileUrl(rel)
   return `conti-file://project/${rel.split('/').map(encodeURIComponent).join('/')}`
 }
 

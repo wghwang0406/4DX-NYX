@@ -55,6 +55,12 @@ export class ProjectStore {
 
   private constructor(readonly root: string) {}
 
+  /** 지금 쓰는 사람 (팀 서버) — 히스토리·작업 기록에 이름을 남긴다. 혼자 쓰는 설치형은 비워 둔다 */
+  private actor: () => { userId?: string; userName?: string } = () => ({})
+  setActor(fn: () => { userId?: string; userName?: string }) {
+    this.actor = fn
+  }
+
   // ── 열기 / 만들기 ───────────────────────────────────────────────────────
 
   /** 주어진 경로에서 위로 올라가며 config.md 가 있는 폴더를 찾는다. */
@@ -635,8 +641,10 @@ export class ProjectStore {
       assetId: next.id,
       tag: next.tag,
       by: meta.by ?? 'user',
-      ...(meta.userId ? { userId: meta.userId } : {}),
-      ...(meta.userName ? { userName: meta.userName } : {}),
+      ...(() => {
+        const who = meta.userId ? { userId: meta.userId, userName: meta.userName } : this.actor()
+        return { ...(who.userId ? { userId: who.userId } : {}), ...(who.userName ? { userName: who.userName } : {}) }
+      })(),
       action,
       ...(meta.note ? { note: meta.note } : {}),
       changes,
